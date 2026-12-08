@@ -144,7 +144,7 @@ export function createInhubRuntime(deps: InhubRuntimeDeps): InhubRuntime {
 
   const refireJob: InhubRuntime['refireJob'] = async (job) => {
     const patch: Partial<Job> = { status: 'queued', attempts: 0, run_after: undefined, error: undefined, executor_id: undefined, claimed_at: undefined, lease_until: undefined, dispatched_at: undefined, claim_token: undefined };
-    if (job.metadata?.['no_delivery']) {
+    if (job.metadata?.['no_delivery'] && !job.dispatch?.chat_billing_bound) {
       const meta = { ...job.metadata };
       delete meta['no_delivery'];
       patch.metadata = meta;

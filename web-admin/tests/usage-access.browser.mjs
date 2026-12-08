@@ -232,7 +232,7 @@ try {
     fullPage: true,
     animations: "disabled",
   });
-  await page.getByRole("tab", { name: "账户与成员", exact: true }).click();
+  await page.getByRole("tab", { name: "账户", exact: true }).click();
   await page.getByRole("button", { name: "创建共享账户", exact: true }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("共享账户名称", { exact: true }).fill("合成运营团队");
@@ -253,7 +253,7 @@ try {
     .getByText("有一项配置需要核对原结果", { exact: true })
     .waitFor({ state: "hidden" });
   assert.equal(accountWrites, 1);
-  await page.getByRole("tab", { name: "账户与成员", exact: true }).click();
+  await page.getByRole("tab", { name: "账户", exact: true }).click();
   await page.getByRole("button", { name: "合成运营团队", exact: true }).click();
   await page.getByRole("button", { name: "添加成员", exact: true }).click();
   dialog = page.getByRole("dialog", { name: "添加账户成员", exact: true });
@@ -333,7 +333,7 @@ try {
       .count(),
     0,
   );
-  await page.getByRole("tab", { name: "账户与成员", exact: true }).click();
+  await page.getByRole("tab", { name: "账户", exact: true }).click();
   assert.equal(
     await page
       .getByRole("button", { name: "创建共享账户", exact: true })

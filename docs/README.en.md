@@ -6,8 +6,13 @@ This directory contains public documentation for the open-source BailingHub proj
 
 | Document | Purpose |
 |---|---|
-| [Release notes](RELEASE_NOTES_v0.11.1.en.md) · [Chinese](RELEASE_NOTES_v0.11.1.md) | Task tracing, model context windows and verifiable image mirrors. |
-| [Upgrade guide](UPGRADE_v0.11.1.en.md) · [Chinese](UPGRADE_v0.11.1.md) | Upgrade from 0.10.1 and verify the running image and existing records. |
+| [Release notes](RELEASE_NOTES_v0.12.0.en.md) · [Chinese](RELEASE_NOTES_v0.12.0.md) | Open and use model plans from your application. |
+| [Upgrade guide](UPGRADE_v0.12.0.en.md) · [Chinese](UPGRADE_v0.12.0.md) | Migrate 069–075, check existing accounts, install the business SDK and plan recovery. |
+| [Business account billing](EXTERNAL_BILLING_ACCOUNTS.en.md) | Authorized plans, keys, model tools, settlement and recovery. |
+| [Embedded chat billing](CHAT_ENTRY_BILLING.en.md) | Charge each visit to its signed account and manage ticket versions. |
+| [Organization model access](ORGANIZATION_MODEL_ACCESS.en.md) | Service keys and sessions for existing v1 accounts. |
+| [v0.11.1 release notes](RELEASE_NOTES_v0.11.1.en.md) · [Chinese](RELEASE_NOTES_v0.11.1.md) | Task tracing, model context windows and verifiable image mirrors. |
+| [v0.11.1 upgrade guide](UPGRADE_v0.11.1.en.md) · [Chinese](UPGRADE_v0.11.1.md) | Upgrade from 0.10.1 and verify the running image and existing records. |
 | [v0.11.0 source notes](RELEASE_NOTES_v0.11.0.en.md) · [Chinese](RELEASE_NOTES_v0.11.0.md) | v0.11.0 task tracing, model context windows and structured rejection receipts. |
 | [v0.11.0 source guide](UPGRADE_v0.11.0.en.md) · [Chinese](UPGRADE_v0.11.0.md) | Upgrade from 0.10.1 and check existing conversations and model service registrations. |
 | [RELEASE_NOTES_v0.10.1.en.md](RELEASE_NOTES_v0.10.1.en.md) · [Chinese](RELEASE_NOTES_v0.10.1.md) | v0.10.1: explicit declaration values, Core precedence and companion-package verification. |

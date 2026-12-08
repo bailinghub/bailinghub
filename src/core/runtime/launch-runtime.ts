@@ -1,5 +1,6 @@
 // 入口落单运行时：把合法入口请求变成 Job，并决定本轮是等待远端执行器还是进入中枢本地串行道。
 // 本模块不依赖 runtime 单例；engine 负责把 store、ledger、知识服务与目标注册表判断传入。
+import type { UsageSessionContext } from '../../modules/usage/identity';
 import { randomUUID } from 'node:crypto';
 import { assembleDispatchContext, sanitizeUserInput, type DispatchContextResult } from './context-runtime';
 import { type KnowledgeServiceLike } from './knowledge-runtime';
@@ -37,6 +38,8 @@ export interface LaunchSpec {
   channel: string;                    // 总账入站消息的渠道标识（接入方 app_id / 'admin' / 'chat:<entry>'）
   /** 只有独立 Agent API 可填；普通 /run 永不从请求体构造。 */
   agentAttribution?: AgentAttribution;
+  /** Only the authenticated chat ingress may supply this binding. User metadata is never authoritative. */
+  chatBilling?: { actor: UsageSessionContext; service_id: string };
 }
 
 export interface LaunchStateStoreLike {
@@ -92,7 +95,7 @@ export async function rejectLaunchJob(
     client_app_id: s.clientAppId, thread_id: input.threadId, session_id: s.session.sessionId,
     agent_session_id: s.agentAttribution?.agentSessionId, on_behalf_of: s.agentAttribution?.onBehalfOf,
     input_preview: s.fullInput.slice(0, 200), input: sanitizeUserInput(s.fullInput),
-    dispatch: { target_config: s.route?.target_config ?? {}, is_continue: s.session.isContinue, route_key: s.routeKey ?? undefined, route_name: s.route?.name },
+    dispatch: { ...(s.chatBilling ? { chat_billing_bound: true } : {}), target_config: s.route?.target_config ?? {}, is_continue: s.session.isContinue, route_key: s.routeKey ?? undefined, route_name: s.route?.name },
     error: input.error, metadata: s.metadata, callback_url: s.callbackUrl, created_at: deps.now(), updated_at: deps.now(),
   };
   await deps.store.createJob(rejected);
@@ -152,6 +155,7 @@ export async function launchJobRecord(s: LaunchSpec, deps: LaunchRuntimeDeps): P
   const baseDispatch: Record<string, unknown> = {
     target_config: s.route?.target_config ?? {}, is_continue: s.session.isContinue,
     delivery: s.route?.delivery, route_key: s.routeKey ?? undefined, route_name: s.route?.name, retry: s.route?.retry, tools: s.route?.tools,
+    ...(s.chatBilling ? { chat_billing_bound: true } : {}),
     ...(memCfg.summary_enabled ? { memory: memCfg as unknown as Record<string, unknown> } : {}),
     ...(initial?.kbRefs ? { kb_refs: initial.kbRefs } : {}),
     ...(initial && initial.userImages.length ? { user_images: initial.userImages } : {}),

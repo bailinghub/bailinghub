@@ -55,8 +55,22 @@ export class UsageIssuerClient {
   #accountPath(accountId, action) { return `${PREFIX}/external/billing/accounts/${encodeURIComponent(key(accountId))}/${action}`; }
   exchangeSession(input) { return this.#request('POST', `${PREFIX}/sessions/exchange`, input); }
   revokeUser(input) { return this.#request('POST', `${PREFIX}/external/users/revoke`, input); }
+  listAccountPlans() { return this.#request('GET', '/usage/v2/billing/plans'); }
+  getAccountPlanSummary(accountId) { return this.#request('GET', '/usage/v2/billing/summary?account_id=' + encodeURIComponent(accountId)); }
+  grantAccountPlan(input) { return this.#request('POST', '/usage/v2/billing/grants', input); }
+  replaceAccountPlan(input) { return this.#request('POST', '/usage/v2/billing/replacements', input); }
+  resetAccountAllowance(input) { return this.#request('POST', '/usage/v2/billing/resets', input); }
+  controlAccountPlan(input) { return this.#request('POST', '/usage/v2/billing/controls', input); }
+  issueAccountTicket(input) { return this.#request('POST', '/usage/v2/model-tickets', input); }
+  issueAccountModelKey(input) { return this.#request('POST', '/usage/v2/model-keys', input); }
+  getAccountTicket(id) { return this.#request('GET', '/usage/v2/model-tickets/' + key(id)); }
+  revokeAccountTicket(id) { return this.#request('DELETE', '/usage/v2/model-tickets/' + key(id)); }
+  getAccountModelKey(id) { return this.#request('GET', '/usage/v2/model-keys/' + key(id)); }
+  revokeAccountModelKey(id) { return this.#request('DELETE', '/usage/v2/model-keys/' + key(id)); }
+  rotateAccountModelKey(id, input) { return this.#request('POST', '/usage/v2/model-keys/' + key(id) + '/rotate', input); }
   listBillingPlans() { return this.#request('GET', `${PREFIX}/external/billing/plans`); }
   grantBillingPlan(accountId, input) { return this.#request('POST', this.#accountPath(accountId, 'grant'), input); }
   controlBillingPlan(accountId, input) { return this.#request('POST', this.#accountPath(accountId, 'control'), input); }
+  resetBillingAllowance(accountId, input) { return this.#request('POST', this.#accountPath(accountId, 'reset'), input); }
   getBillingSummary(accountId) { return this.#request('GET', this.#accountPath(accountId, 'summary')); }
 }

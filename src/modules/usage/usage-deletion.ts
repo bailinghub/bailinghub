@@ -1,3 +1,4 @@
+import { activeOrganizationGrants, externalBillingAccountCount, organizationIssuerHistory } from './organization-references';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { UsageError, usageAssert } from './errors';
 import { usageHash, type UsageRepository } from './repository';
@@ -32,10 +33,18 @@ async function blockers(c: PoolConnection, kind: UsageResourceKind, id: string, 
        JOIN bz_usage_accounts a ON a.id=h.account_id
        WHERE g.plan_id=? AND a.state='active' AND g.state='active' AND (g.expires_at IS NULL OR g.expires_at>CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS UNSIGNED))`);
   } else if (kind === 'issuer') {
+    const grants = await activeOrganizationGrants(c, 'issuer_id', id);
+    if (grants) found.push({ code:'ISSUER_ORGANIZATION_SERVICE_ACCESS', message:'请先撤销该来源的组织模型授权。', count:grants });
+    const accounts = await externalBillingAccountCount(c, id);
+    if (accounts) found.push({ code: 'ISSUER_EXTERNAL_BILLING_ACCOUNTS', message: '来源已关联业务账户。停用来源可阻止新调用并保留编号和账单归属。', count: accounts });
+    const history = await organizationIssuerHistory(c, id);
+    if (history) found.push({ code:'ISSUER_ORGANIZATION_MODEL_HISTORY', message:'来源已有组织模型凭证记录，可以停用并保留历史。', count:history });
     await count('ISSUER_USER_HISTORY', '身份来源已接入使用身份，需保留关联；可停用来源。', 'SELECT COUNT(*) AS n FROM bz_usage_users WHERE issuer_id=?');
     await count('ISSUER_SESSION_HISTORY', '身份来源已有使用凭证记录，不能删除历史。', 'SELECT COUNT(*) AS n FROM bz_usage_sessions WHERE issuer_id=?');
     await count('ISSUER_GRANT_HISTORY', '身份来源已有发放额度记录，不能删除历史。', 'SELECT COUNT(*) AS n FROM bz_usage_billing_grants WHERE source_owner=?', [`issuer:${id}`]);
   } else {
+    const grants = await activeOrganizationGrants(c, 'account_id', id);
+    if (grants) found.push({ code:'ACCOUNT_ORGANIZATION_SERVICE_ACCESS', message:'请先撤销该账户的组织模型授权。', count:grants });
     if (resource.state !== 'suspended') found.push({ code: 'ACCOUNT_ACTIVE', message: '请先停用账户，再从列表移除；停用会阻止新的模型请求。', count: 1 });
     // A head without its grant is incomplete storage, not evidence that deletion is safe.
     await count('ACCOUNT_ALLOWANCE_REFERENCE', '账户仍有关联额度记录，请先核对记录完整性。',

@@ -16,12 +16,21 @@ export interface BillingPlan {
   id: string; label: string; revision: number; state: 'active' | 'suspended';
   config: BillingPlanConfig; createdAt: number; updatedAt: number;
 }
+export interface BillingManagement {
+  actions: {
+    grant: { allowed: boolean; reason: string | null; plan_ids: string[] };
+    replace: { allowed: boolean; reason: string | null; plan_ids: string[] };
+    reset: { allowed: boolean; reason: string | null };
+  };
+}
 export interface BillingGrant {
+  actorSource?: string; operation?: 'grant' | 'replace' | 'reset' | 'control';
   id: string; accountId: string; planId: string; planRevision: number; label: string;
   revision: number; state: 'active' | 'suspended'; sourceOwner: string;
   startsAt: number; expiresAt: number | null; config: BillingAllowanceConfig;
 }
 export interface BillingSummary {
+  management?: BillingManagement;
   schema: 'bailing.billing-summary.v1'; accountId: string; grant: BillingGrant | null;
   plan: Pick<BillingPlan, 'id' | 'label' | 'revision'> & { serviceIds: string[]; multiplier: number } | null;
   availableUsd: number; consumedUsd: number; currentPeriodConsumedUsd: number;
@@ -37,7 +46,8 @@ export interface UsagePresentation {
 }
 export interface TokenUsage { inputTokens: number; outputTokens: number; totalTokens: number }
 export interface BillingRequest {
-  id: string; operationId: string; accountId: string; userId: string; sessionId: string;
+  id: string; operationId: string; accountId: string; userId: string | null; sessionId: string;
+  actorType?: UsageActor['actorType']; issuerId?: string; externalAccountId?: string; actorRef?: string;
   serviceId: string; conversationId: string | null; turnId: string | null; requestHash: string;
   revision: number; state: 'admitted' | 'dispatch_committed' | 'completed' | 'unknown' | 'cancelled' | 'failed';
   resultState: 'pending' | 'complete' | 'unknown' | 'cancelled' | 'failed'; billingState: 'pending' | 'settled';

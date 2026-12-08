@@ -1,8 +1,12 @@
+import { listAccountCredentialsForAdmin, revokeAccountCredentialForAdmin } from '../modules/usage/external-account-access';
+import { changeOrganizationModelKey, organizationKeysReady, readOrganizationModelKey } from '../modules/usage/organization-model-key';
+import { readOrganizationGrant, setOrganizationGrant } from '../modules/usage/organization-identity';
 import { referencePricing } from '../modules/usage/pricing';
 import { serviceAvailability } from '../modules/usage/service-availability';
 import { validateModelToolConfig } from '../modules/usage/model-tools';
 import { getUsageDeletionRepository, usageDeletionId, type UsageResourceKind } from '../modules/usage/usage-deletion';
 import { getBillingRepository } from '../modules/usage/billing-repository';
+import { readBillingPolicy, setBillingPolicy, setBillingDelegation } from '../modules/usage/billing-policy-admin';
 import { handleAdminBillingUsage } from './admin-billing-usage';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { can, type Principal } from '../app/auth';
@@ -65,6 +69,65 @@ export async function handleAdminUsageApiFor(repository: UsageRepository | null 
       }
       return true;
     }
+    const credentials = path.match(/^\/admin\/api\/usage\/accounts\/([A-Za-z0-9_.:-]+)\/model-credentials(?:\/([a-zA-Z0-9-]+)\/revoke)?$/);
+    if (credentials) {
+      usageAssert(can(principal, 'usage:issuers'), 'USAGE_FORBIDDEN', '查看业务模型凭据需要来源管理权限。', 403);
+      res.setHeader('Cache-Control', 'no-store');
+      const accountId = credentials[1]!, id = credentials[2];
+      if (!id && method === 'GET') {
+        const page = usagePage(query, ['kind']), kind = query.get('kind');
+        usageAssert(kind === null || kind === 'key' || kind === 'ticket', 'USAGE_INVALID_INPUT', '未知凭据类别。', 400);
+        usageAssert(await getBillingRepository(repository).externalAccountsReady(), 'USAGE_UNSUPPORTED', '业务账户凭据尚未就绪。', 503);
+        send(res, 200, await listAccountCredentialsForAdmin(repository, accountId, { ...page, kind }));
+      } else if (id && method === 'POST') {
+        usageAssert(can(principal, 'usage:read') && can(principal, 'usage:adjust'), 'USAGE_FORBIDDEN', '撤销业务模型凭据需要读取及额度调整权限。', 403);
+        usageAssert(!url.search, 'USAGE_INVALID_INPUT', '撤销操作不支持查询参数。', 400);
+        usageAssert(await getBillingRepository(repository).externalAccountsReady(), 'USAGE_UNSUPPORTED', '业务账户凭据尚未就绪。', 503);
+        send(res, 200, await revokeAccountCredentialForAdmin(repository, accountId, id, principal.username ?? 'admin-token', await readBody(req, 2048)));
+      } else send(res, 405, { error: 'method_not_allowed' });
+      return true;
+    }
+    const organizationGrant = path.match(/^\/admin\/api\/usage\/issuers\/([A-Za-z0-9_.:-]+)\/organization-service-grants\/([A-Za-z0-9_.:-]+)\/([A-Za-z0-9_.:-]+)$/);
+    if (organizationGrant) {
+      usageAssert(can(principal, 'usage:issuers'), 'USAGE_FORBIDDEN', '组织服务授权需要身份来源管理权限。', 403);
+      if (method === 'PUT') usageAssert(can(principal, 'usage:adjust'), 'USAGE_FORBIDDEN', '组织服务授权需要额度调整权限。', 403);
+      usageAssert(await identity.organizationServiceReady(), 'USAGE_UNSUPPORTED', '请先完成组织服务身份迁移。', 503);
+      const issuerId = usageKey(organizationGrant[1], 'issuer_id', 64), accountId = usageKey(organizationGrant[2], 'account_id', 64);
+      const serviceId = usageKey(organizationGrant[3], 'service_id');
+      if (method === 'GET') send(res, 200, await readOrganizationGrant(repository, issuerId, accountId, serviceId));
+      else if (method === 'PUT') send(res, 200, await setOrganizationGrant(repository, issuerId, accountId, serviceId,
+        await readBody(req, 4096), principal.username ?? 'admin-token'));
+      else send(res, 405, { error: 'method_not_allowed' });
+      return true;
+    }
+    const modelKeyRoute = path.match(/^\/admin\/api\/usage\/issuers\/([A-Za-z0-9_.:-]+)\/organization-service-grants\/([A-Za-z0-9_.:-]+)\/([A-Za-z0-9_.:-]+)\/model-key$/);
+    if (modelKeyRoute) {
+      usageAssert(can(principal, 'usage:issuers') && (method === 'GET' || can(principal, 'usage:adjust')), 'USAGE_FORBIDDEN', '需要组织模型密钥管理权限。', 403);
+      usageAssert(await identity.organizationServiceReady() && await organizationKeysReady(identity), 'USAGE_UNSUPPORTED', '请先完成组织模型密钥迁移。', 503);
+      const issuer = usageKey(modelKeyRoute[1], 'issuer_id', 64), account = usageKey(modelKeyRoute[2], 'account_id', 64);
+      const service = usageKey(modelKeyRoute[3], 'service_id', 128);
+      res.setHeader('Cache-Control','no-store');
+      if (method === 'GET') send(res, 200, await readOrganizationModelKey(identity,issuer,account,service));
+      else if (method === 'PUT') send(res, 200, await changeOrganizationModelKey(identity,issuer,account,service,principal.username ?? 'admin-token',await readBody(req,2048)));
+      else send(res,405,{error:'method_not_allowed'});
+      return true;
+    }
+    const issuerPolicyRoute = path.match(/^\/admin\/api\/usage\/issuers\/([A-Za-z0-9_.:-]+)\/(?:billing-policy|billing-delegations\/([A-Za-z0-9_.:-]+))$/);
+    if (issuerPolicyRoute) {
+      usageAssert(can(principal, 'usage:issuers'), 'USAGE_FORBIDDEN', '需要身份来源管理权限。', 403);
+      if (method === 'PUT') usageAssert(can(principal, 'usage:adjust'), 'USAGE_FORBIDDEN', '配置套餐发放和委托需要额度调整权限。', 403);
+      usageAssert(await getBillingRepository(repository).policyReady(), 'USAGE_UNSUPPORTED', '请先完成来源套餐策略迁移。', 503);
+      const issuerId = usageKey(issuerPolicyRoute[1], 'issuer_id', 64);
+      const accountId = issuerPolicyRoute[2] === undefined ? undefined : usageKey(issuerPolicyRoute[2], 'account_id', 64);
+      if (method === 'GET') send(res, 200, await readBillingPolicy(repository, issuerId, accountId));
+      else if (method === 'PUT') {
+        const input = await readBody(req, 96 * 1024), administrator = principal.username ?? 'admin-token';
+        const receipt = accountId === undefined ? await setBillingPolicy(repository, issuerId, input, administrator)
+          : await setBillingDelegation(repository, issuerId, accountId, input, administrator);
+        send(res, 200, receipt);
+      } else send(res, 405, { error: 'method_not_allowed' });
+      return true;
+    }
     if (path === '/admin/api/usage/issuers') {
       usageAssert(can(principal, 'usage:issuers'), 'USAGE_FORBIDDEN', '需要身份来源管理权限。', 403);
       if (method === 'GET') send(res, 200, { items: await identity.listIssuers() });
@@ -118,8 +181,12 @@ export async function handleAdminUsageApiFor(repository: UsageRepository | null 
       if (method === 'GET') {
         const view = query.get('view') ?? 'current';
         usageAssert(['current', 'archived'].includes(view), 'USAGE_INVALID_INPUT', '账户视图不正确。', 400);
-        const page = usagePage(query, ['view']); const result = await repository.listAccounts({ limit: page.limit, before: page.cursor ?? undefined, archived: view === 'archived' });
-        send(res, 200, { items: result.items, next_cursor: result.nextCursor });
+        const page = usagePage(query, ['view', 'include_plan']);
+        const includePlan = query.get('include_plan');
+        usageAssert(includePlan === null || includePlan === '1', 'USAGE_INVALID_INPUT', '套餐摘要参数不正确。', 400);
+        const result = await repository.listAccounts({ limit: page.limit, before: page.cursor ?? undefined, archived: view === 'archived' });
+        const items = includePlan ? await getBillingRepository(repository).withCurrentPlans(result.items) : result.items;
+        send(res, 200, { items, next_cursor: result.nextCursor });
       } else if (method === 'POST') {
         const body = usageFields(await readBody(req, 8192), ['request_key', 'source_id', 'kind', 'label', 'user_id'], ['request_key', 'source_id', 'kind', 'label', 'user_id']);
         usageAssert(body.kind === 'personal' || body.kind === 'organization', 'USAGE_INVALID_INPUT', '请选择个人或组织账户。', 400);

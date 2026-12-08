@@ -42,6 +42,7 @@ import { handleApprovalDecisionFor } from '../routes/approvals';
 import {
   handleChatConfigFor,
   handleChatEventsFor,
+  handleChatResultFor,
   handleChatFor,
   handleChatRateFor,
   handleChatThreadFor,
@@ -400,6 +401,7 @@ export function createBailingHubKernel(input: CreateBailingHubKernelInputV1): Ba
     serveConsole: (urlPath: string, res: ServerResponse, head?: boolean) => serveConsoleFromRoot(cfg.root, urlPath, res, head, httpMountPath),
     handleChat: (req: IncomingMessage, res: ServerResponse, entryKey: string) => handleChatFor(chatDeps, req, res, entryKey),
     handleChatConfig: (req: IncomingMessage, res: ServerResponse, entryKey: string) => handleChatConfigFor(chatDeps, req, res, entryKey),
+    handleChatResult: (req: IncomingMessage, res: ServerResponse, entryKey: string, jobId: string) => handleChatResultFor(chatDeps, req, res, entryKey, jobId),
     handleChatEvents: (req: IncomingMessage, res: ServerResponse, entryKey: string, jobId: string, url: URL) => handleChatEventsFor(chatDeps, req, res, entryKey, jobId, url),
     handleChatThread: (req: IncomingMessage, res: ServerResponse, entryKey: string, url: URL) => handleChatThreadFor(chatDeps, req, res, entryKey, url),
     handleChatUpload: (req: IncomingMessage, res: ServerResponse, entryKey: string) => handleChatUploadFor(chatDeps, req, res, entryKey),

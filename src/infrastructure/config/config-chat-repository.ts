@@ -2,6 +2,9 @@ import { dt, rowChatEntry, rowPageContext } from '../../core/config/config-codec
 import type { PageRule } from '../../core/platform/pagecontext';
 import type { ChatEntry, JobRating } from '../../core/contracts/types';
 
+/** A concurrent save changed the billing policy used for the authorization check. */
+export class ChatEntryChangedError extends Error {}
+
 export class ChatConfigRepository {
   constructor(private readonly poolOf: () => any) {}
 
@@ -17,8 +20,8 @@ export class ChatConfigRepository {
     return rows[0] ? rowChatEntry(rows[0]) : null;
   }
 
-  async upsert(e: ChatEntry): Promise<void> {
-    await this.writeEntry(e, true);
+  async upsert(e: ChatEntry, expected?: Pick<ChatEntry, 'billing'>): Promise<void> {
+    await this.writeEntry(e, true, expected);
   }
 
   /** Insert-only variant for ownership-sensitive bootstrap flows. */
@@ -26,20 +29,35 @@ export class ChatConfigRepository {
     await this.writeEntry(e, false);
   }
 
-  private async writeEntry(e: ChatEntry, updateExisting: boolean): Promise<void> {
+  private async writeEntry(e: ChatEntry, updateExisting: boolean, expected?: Pick<ChatEntry, 'billing'>): Promise<void> {
+    const fields = ['name', 'route_key', 'enabled', 'allowed_origins', 'rate_limit_per_min', 'ticket_client', 'billing',
+      'bucket', 'title', 'greeting', 'color', 'appearance', 'description'];
+    const values = [e.name, e.route_key, e.enabled ? 1 : 0, JSON.stringify(e.allowed_origins ?? []), e.rate_limit_per_min,
+      e.ticket_client ?? null, e.billing ? JSON.stringify(e.billing) : null, e.bucket ?? null, e.title ?? null,
+      e.greeting ?? null, e.color ?? null, e.appearance && Object.keys(e.appearance).length ? JSON.stringify(e.appearance) : null,
+      e.description ?? null];
+    if (expected) {
+      const [result] = await this.pool.query(
+        `UPDATE bz_chat_entries SET ${fields.map(field => field + '=?').join(',')},updated_at=? WHERE entry_key=? AND billing <=> CAST(? AS JSON)`,
+        [...values, dt(), e.entry_key, expected.billing ? JSON.stringify(expected.billing) : null],
+      );
+      if (!result.affectedRows) throw new ChatEntryChangedError();
+      return;
+    }
+    const columns = ['entry_key', ...fields, 'created_at', 'updated_at'];
+    const updates = [...fields, 'updated_at'].map(field => `${field}=VALUES(${field})`);
     await this.pool.query(
-      'INSERT INTO bz_chat_entries (entry_key,name,route_key,enabled,allowed_origins,rate_limit_per_min,ticket_client,bucket,title,greeting,color,appearance,description,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
-        (updateExisting
-          ? 'ON DUPLICATE KEY UPDATE name=VALUES(name),route_key=VALUES(route_key),enabled=VALUES(enabled),allowed_origins=VALUES(allowed_origins),rate_limit_per_min=VALUES(rate_limit_per_min),ticket_client=VALUES(ticket_client),bucket=VALUES(bucket),title=VALUES(title),greeting=VALUES(greeting),color=VALUES(color),appearance=VALUES(appearance),description=VALUES(description),updated_at=VALUES(updated_at)'
-          : ''),
-      [e.entry_key, e.name, e.route_key, e.enabled ? 1 : 0, JSON.stringify(e.allowed_origins ?? []),
-       e.rate_limit_per_min, e.ticket_client ?? null, e.bucket ?? null, e.title ?? null, e.greeting ?? null, e.color ?? null,
-       e.appearance && Object.keys(e.appearance).length ? JSON.stringify(e.appearance) : null, e.description ?? null, dt(), dt()],
+      `INSERT INTO bz_chat_entries (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})` +
+        (updateExisting ? ' ON DUPLICATE KEY UPDATE ' + updates.join(',') : ''),
+      [e.entry_key, ...values, dt(), dt()],
     );
   }
 
-  async delete(entryKey: string): Promise<void> {
-    await this.pool.query('DELETE FROM bz_chat_entries WHERE entry_key=?', [entryKey]);
+  async delete(entryKey: string, expected?: Pick<ChatEntry, 'billing'>): Promise<void> {
+    const [result] = await this.pool.query('DELETE FROM bz_chat_entries WHERE entry_key=?' +
+      (expected ? ' AND billing <=> CAST(? AS JSON)' : ''),
+      expected ? [entryKey, expected.billing ? JSON.stringify(expected.billing) : null] : [entryKey]);
+    if (expected && !result.affectedRows) throw new ChatEntryChangedError();
   }
 
   async listPageContexts(entryKey: string): Promise<PageRule[]> {

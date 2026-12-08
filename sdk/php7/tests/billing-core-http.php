@@ -49,11 +49,25 @@ $credits = $client->grantBillingPlan($accountId, array('request_key' => 'grant-c
 expectBilling($credits['revision'] === 3);
 $summary = $client->getBillingSummary($accountId);
 expectBilling($summary['availableUsd'] === 12 && $summary['presentation']['displayValue'] === '12000');
+$resetInput = array('request_key' => 'reset-credits', 'expected_revision' => 3);
+$reset = $client->resetBillingAllowance($accountId, $resetInput);
+expectBilling($reset['revision'] === 4 && $reset['id'] !== $credits['id']);
+expectBilling($reset['sourceOwner'] === $credits['sourceOwner'] && $reset['expiresAt'] === $credits['expiresAt']);
+expectBilling($reset['reset']['previousGrantId'] === $credits['id']);
+expectBilling($client->resetBillingAllowance($accountId, $resetInput) == $reset);
+expectBilling($client->getBillingSummary($accountId)['grant']['id'] === $reset['id']);
+expectBillingError('USAGE_IDEMPOTENCY_CONFLICT', function () use ($client, $accountId, $resetInput) {
+    $changed = $resetInput; $changed['expected_revision'] = 4; $client->resetBillingAllowance($accountId, $changed);
+});
+expectBillingError('USAGE_REVISION_CONFLICT', function () use ($client, $accountId, $resetInput) {
+    $changed = $resetInput; $changed['request_key'] = 'stale-reset'; $client->resetBillingAllowance($accountId, $changed);
+});
 $outsider = new UsageClient($fixture['baseUrl'], $fixture['outsiderToken']);
 expectBillingError('USAGE_ACCOUNT_FORBIDDEN', function () use ($outsider, $accountId) { $outsider->getBillingSummary($accountId); });
+expectBillingError('USAGE_FORBIDDEN', function () use ($outsider, $accountId, $resetInput) { $outsider->resetBillingAllowance($accountId, $resetInput); });
 expectBilling($client->revokeUser($identity)['revoked'] === true);
 expectBilling($client->revokeUser($identity)['revoked'] === true);
 expectBillingError('USAGE_ACCOUNT_SUSPENDED', function () use ($client, $loginInput) {
     $changed = $loginInput; $changed['request_key'] = 'after-revoke'; $client->exchangeSession($changed);
 });
-echo json_encode(array('accountId' => $accountId, 'grantId' => $credits['id'], 'revision' => $credits['revision'], 'checks' => 'passed'));
+echo json_encode(array('accountId' => $accountId, 'grantId' => $reset['id'], 'revision' => $reset['revision'], 'checks' => 'passed'));

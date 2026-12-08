@@ -42,14 +42,64 @@ final class UsageClient
         return '/usage/v1/external/billing/accounts/' . rawurlencode($this->key($accountId)) . '/' . $action;
     }
     public function exchangeSession(array $input) { return $this->request('POST', '/usage/v1/sessions/exchange', $input); }
+    /** Obtain a short-lived organization service credential from an explicitly authorized account. */
+    public function exchangeOrganizationSession(array $input)
+    {
+        $this->checkOrganizationScope($input, 'request_key');
+        $reply = $this->request('POST', '/usage/v1/organization-sessions/exchange', $input);
+        $session = $reply['session'] ?? null;
+        if (($reply['schema'] ?? '') !== 'bailing.organization-session.v1' || !is_array($session)
+            || !is_string($reply['credential'] ?? null) || !preg_match('/^bhu_o_[A-Za-z0-9_-]{43}$/D', $reply['credential'])
+            || ($session['actorType'] ?? '') !== 'organization_service' || !array_key_exists('userId', $session) || $session['userId'] !== null
+            || ($session['accountId'] ?? '') !== $input['account_id'] || ($session['serviceId'] ?? '') !== $input['service_id']
+            || ($session['modelAccess'] ?? '') !== 'token_gateway' || !is_int($session['expiresAt'] ?? null)) {
+            throw new UsageClientException('USAGE_RESPONSE_INVALID', 200, 'unknown', $input['request_key']);
+        }
+        foreach (array('issuerId', 'sessionId', 'principalId') as $field) {
+            if (!isset($session[$field]) || !is_string($session[$field]) || $session[$field] === '') {
+                throw new UsageClientException('USAGE_RESPONSE_INVALID', 200, 'unknown', $input['request_key']);
+            }
+        }
+        return $reply;
+    }
+    public function revokeOrganizationSession(array $input)
+    {
+        $this->checkOrganizationScope($input, 'session_id');
+        return $this->request('POST', '/usage/v1/organization-sessions/revoke', $input);
+    }
+    private function checkOrganizationScope(array $input, $actionField)
+    {
+        $keys = array('account_id', 'service_id', $actionField);
+        if (count($input) !== count($keys) || array_diff($keys, array_keys($input))) {
+            throw new \InvalidArgumentException('Expected only account_id, service_id and ' . $actionField . '.');
+        }
+        foreach ($keys as $key) {
+            $this->key($input[$key]);
+            if (strlen($input[$key]) > 128) throw new \InvalidArgumentException('Identifier too long.');
+        }
+    }
     public function revokeUser(array $input) { return $this->request('POST', '/usage/v1/external/users/revoke', $input); }
+    public function listAccountPlans() { return $this->request('GET', '/usage/v2/billing/plans'); }
+    public function getAccountPlanSummary($accountId) { return $this->request('GET', '/usage/v2/billing/summary?account_id=' . rawurlencode($accountId)); }
+    public function grantAccountPlan(array $input) { return $this->request('POST', '/usage/v2/billing/grants', $input); }
+    public function replaceAccountPlan(array $input) { return $this->request('POST', '/usage/v2/billing/replacements', $input); }
+    public function resetAccountAllowance(array $input) { return $this->request('POST', '/usage/v2/billing/resets', $input); }
+    public function controlAccountPlan(array $input) { return $this->request('POST', '/usage/v2/billing/controls', $input); }
+    public function issueAccountTicket(array $input) { return $this->request('POST', '/usage/v2/model-tickets', $input); }
+    public function issueAccountModelKey(array $input) { return $this->request('POST', '/usage/v2/model-keys', $input); }
+    public function getAccountTicket($id) { return $this->request('GET', '/usage/v2/model-tickets/' . rawurlencode($this->key($id))); }
+    public function revokeAccountTicket($id) { return $this->request('DELETE', '/usage/v2/model-tickets/' . rawurlencode($this->key($id))); }
+    public function getAccountModelKey($id) { return $this->request('GET', '/usage/v2/model-keys/' . rawurlencode($this->key($id))); }
+    public function revokeAccountModelKey($id) { return $this->request('DELETE', '/usage/v2/model-keys/' . rawurlencode($this->key($id))); }
+    public function rotateAccountModelKey($id, array $input) { return $this->request('POST', '/usage/v2/model-keys/' . rawurlencode($this->key($id)) . '/rotate', $input); }
     public function listBillingPlans() { return $this->request('GET', '/usage/v1/external/billing/plans'); }
     public function grantBillingPlan($accountId, array $input) { return $this->request('POST', $this->accountPath($accountId, 'grant'), $input); }
     public function controlBillingPlan($accountId, array $input) { return $this->request('POST', $this->accountPath($accountId, 'control'), $input); }
+    public function resetBillingAllowance($accountId, array $input) { return $this->request('POST', $this->accountPath($accountId, 'reset'), $input); }
     public function getBillingSummary($accountId) { return $this->request('GET', $this->accountPath($accountId, 'summary')); }
     private function request($method, $path, array $body = null)
     {
-        $requestKey = $body === null || $path === '/usage/v1/external/users/revoke' ? null : $this->key(isset($body['request_key']) ? $body['request_key'] : null);
+        $requestKey = $body === null || in_array($path, array('/usage/v1/external/users/revoke', '/usage/v1/organization-sessions/revoke'), true) ? null : $this->key(isset($body['request_key']) ? $body['request_key'] : null);
         $encoded = $body === null ? null : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if ($body !== null && $encoded === false) throw new \InvalidArgumentException('The request must be JSON encodable.');
         $headers = array('Authorization: Bearer ' . $this->issuerToken, 'Accept: application/json');

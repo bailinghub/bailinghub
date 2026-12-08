@@ -428,3 +428,24 @@ test('Core Schema Migrator: 无法取得数据库级锁时不触碰账本，工�
   assert.equal(connection.releases, 0);
   assert.equal(connection.ends, 1);
 });
+
+test('071 requires both organization audit columns with the expected types and defaults before recording a duplicate ALTER', async () => {
+  const migration = '071_organization_service_sessions.sql';
+  const actor = { Field:'actor_type', Type:'varchar(32)', Null:'NO', Default:'user' };
+  const issuer = { Field:'issuer_id', Type:'varchar(64)', Null:'YES', Default:null };
+  for (const [columns, complete] of [[[actor,issuer],true], [[actor],false], [[{...actor,Default:'organization_service'},issuer],false]] as const) {
+    const connection = new FakeMigrationConnection();
+    seedLedgerWithCurrentChecksums(connection);
+    connection.ledger.delete(migration);
+    connection.statementFaults = [{ pattern:/ADD COLUMN actor_type/, errno:1060 }];
+    connection.fullColumns.set('bz_usage_billing_requests',[...columns]);
+    const apply = () => migrateBailingHubCoreSchema({ mysql: MYSQL_CONFIG, connection });
+    if (complete) {
+      assert.deepEqual((await apply()).appliedFiles,[migration]);
+      assert.deepEqual((await apply()).appliedFiles,[]);
+    } else {
+      await assert.rejects(apply());
+      assert.equal(connection.ledger.has(migration),false);
+    }
+  }
+});

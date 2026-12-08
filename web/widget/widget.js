@@ -8,12 +8,15 @@
  *
  * ── 嵌入契约（WIDGET_API，受 SemVer 约束的 wire 面；详见 docs/兼容性与升级.md「嵌入组件契约」）──
  * 这是业务系统嵌入聊天入口时依赖的稳定面：
- *   · 脚本属性：data-entry（必填，^[a-z0-9_-]{4,32}$）、data-open、data-ticket
+ *   · 脚本属性：data-entry（必填，^[A-Za-z0-9_-]{4,68}$）、data-open、data-ticket
  *   · 全局对象：window.BailingChat.setContext({page_key,page_name})、window.BailingChat.apiVersion、
  *               window.BailingChat.registerRenderer(definition)、window.BailingChat.rendererApiVersion
  *   · 端点族：  /chat/:entry、/chat/:entry/config、/chat/:entry/events/:jobId、
  *              /chat/:entry/thread、/chat/:entry/rate/:jobId、/chat/:entry/upload
- * 对话主链路：POST 创建任务 → SSE events 接收状态和最终回答；thread 用于断线恢复和会话回灌。
+ * 套餐入口：宿主注册 window.BailingChatBilling.getSession({entry, refresh, signal}) → Promise<{ticket, contextKey}>。
+ * 切换员工、门店或退出登录时，宿主先同步调用 window.BailingChat.invalidateBillingContext()。
+ * 签名短票只在 POST 消息与 POST /chat/:entry/jobs/:jobId/result 的 JSON 内传递。
+ * 访客对话主链路：POST 创建任务 → SSE events 接收状态和最终回答；thread 用于断线恢复和会话回灌。
  */
 (() => {
   const WIDGET_API = '1'; // 嵌入契约主版本；仅破坏性变更才 +1（见上方契约说明）
@@ -25,7 +28,7 @@
   const script = document.currentScript;
   if (!script) return;
   const ENTRY = script.dataset.entry;
-  if (!ENTRY || !/^[a-z0-9_-]{4,32}$/.test(ENTRY)) { console.warn('[百灵聊天组件] data-entry 缺失或不合法'); return; }
+  if (!ENTRY || !/^[A-Za-z0-9_-]{4,68}$/.test(ENTRY)) { console.warn('[百灵聊天组件] data-entry 缺失或不合法'); return; }
   const scriptUrl = new URL(script.src);
   const HUB = scriptUrl.origin + scriptUrl.pathname.replace(/\/widget\.js$/, '');
   const hubAsset = (value) => typeof value === 'string' && value.startsWith('/') ? HUB + value : value;
@@ -120,14 +123,21 @@
 
   // ---- 状态 ----
   let visitorId = '';
-  try { visitorId = localStorage.getItem(LS_VISITOR) || ''; } catch { /* 隐私模式等 */ }
-  // 当前会话线程：已验身份（visitor_id / 票据 uid）下的平行会话分区键。空=默认线程；
-  // 点「开启新对话」时换一个新 id，后端按 thread 切 scope → 全新 session+总账，前一段上下文不再参与新会话（登录用户也生效）。
   let threadId = '';
-  try { threadId = (localStorage.getItem(LS_THREAD) || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32); } catch { /* 隐私模式 */ }
   let history = [];
-  try { history = JSON.parse(localStorage.getItem(LS_HISTORY) || '[]'); } catch { history = []; }
-  if (!Array.isArray(history)) history = [];
+  let configReady = false;
+  let billingContextKey = '';
+  let billingOperation = null;
+  const unresolvedTurns = new Map();
+  function usesPlan() { return cfg.billing && (cfg.billing.mode === 'usage_plan' || cfg.billing.mode === 'account_plan'); }
+  function restoreVisitorHistory() {
+    try {
+      visitorId = localStorage.getItem(LS_VISITOR) || '';
+      threadId = (localStorage.getItem(LS_THREAD) || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+      const cached = JSON.parse(localStorage.getItem(LS_HISTORY) || '[]');
+      if (Array.isArray(cached)) history = cached;
+    } catch { /* 隐私模式或损坏的缓存 */ }
+  }
   let pending = false;
   let pendingAtt = null; // 待发送的媒体附件 {type,url,name,uploading?,error?}（单个，再选/录会替换）
   let cfg = { enabled: true, title: '在线咨询', greeting: '', color: '#7a5b3a', brand: '', default_open: false,
@@ -135,6 +145,7 @@
     powered_by_visible: true, powered_by_text: '' };
 
   function saveHistory() {
+    if (usesPlan()) return;
     try { localStorage.setItem(LS_HISTORY, JSON.stringify(history.slice(-50))); } catch { /* 容量/隐私模式 */ }
   }
   function normalizeInteractionMeta(value) {
@@ -894,7 +905,10 @@
       const messageJobId = String(options.messageJobId || '');
       const message = Object.freeze({ jobId: messageJobId, responses: formResponsesForJob(messageJobId) });
       // source_job_id/type/version 由组件闭包强制，renderer 无法冒用其他消息；认证信息也不进入 mount context。
-      const respond = (response, presentation) => respondToRenderer(definition, message, response, presentation);
+      const respond = (response, presentation) => {
+        if (!state.active) return Promise.reject(new Error('当前消息已关闭。'));
+        return respondToRenderer(definition, message, response, presentation);
+      };
       result = definition.mount(Object.freeze({
         container,
         payload,
@@ -1127,6 +1141,7 @@
     const copy = iconButton(ACTION_ICONS.copy, '复制');
     copy.addEventListener('click', () => copyReply(copyText, copy));
     bar.appendChild(copy);
+    if (usesPlan()) return; // 套餐入口仅开放已绑定的读写路径。
     for (const [val, label, icon] of [['up', '有用', ACTION_ICONS.up], ['down', '没用', ACTION_ICONS.down]]) {
       const b = iconButton(icon, label);
       if (voted === val) b.classList.add('sel');
@@ -1242,6 +1257,8 @@
     if (!r.ok) {
       const err = new Error(j.reply || j.error || ('HTTP ' + r.status));
       err.status = r.status;
+      err.code = j.code || j.error;
+      if (typeof j.message === 'string') err.detail = j.message;
       throw err;
     }
     return j;
@@ -1551,7 +1568,7 @@
     return map[ext] || '';
   }
   async function doUpload(file, forcedType) {
-    if (!file || pending) return;
+    if (!file || pending || !configReady || usesPlan()) return;
     const mime = mimeForFile(file);
     const isAudio = forcedType === 'audio' || /^audio\//.test(mime);
     const isImage = !isAudio && /^image\//.test(mime);
@@ -1644,6 +1661,161 @@
     }
   }
 
+  function invalidateBillingContext() {
+    if (!configReady || !usesPlan()) return;
+    if (billingOperation) billingOperation.abort();
+    billingOperation = null;
+    billingContextKey = '';
+    unresolvedTurns.clear();
+    threadId = newThreadId();
+    history = [];
+    inputEl.value = '';
+    inputEl.style.height = 'auto';
+    clearPendingAtt();
+    pending = false;
+    sendBtn.disabled = false;
+    renderHistory();
+  }
+  // 同页可以挂多个入口，宿主一次通知要同步使所有旧视图失效。
+  bailingChatApi.invalidateBillingContext = () => window.dispatchEvent(new Event('bailingchat:billing-context-change'));
+  window.addEventListener('bailingchat:billing-context-change', invalidateBillingContext);
+  window.addEventListener('pagehide', invalidateBillingContext);
+
+  const planErrors = {
+    USAGE_IDENTITY_REQUIRED: '缺少有效的套餐身份，请重新登录。',
+    USAGE_IDENTITY_EXPIRED: '套餐身份已过期，请重新登录。',
+    USAGE_ACCOUNT_FORBIDDEN: '当前员工没有使用该账户套餐的权限，请联系管理员。',
+    USAGE_ACCOUNT_SUSPENDED: '当前套餐账户已停用，请联系管理员。',
+    SERVICE_NOT_ENTITLED: '该账户的套餐未开通所需模型服务，请联系管理员。',
+    SUBSCRIPTION_EXPIRED: '该账户的套餐已到期，请联系管理员续期。',
+    ALLOWANCE_INSUFFICIENT: '该账户的套餐剩余额度不足。',
+    QUOTA_WINDOW_EXHAUSTED: '该账户的本期套餐额度已用完。',
+  };
+  function planErrorMessage(error) {
+    return planErrors[error.code] || error.detail || publicErrorMessage(error);
+  }
+  async function sendPlanTurn(content, displayText, onAccepted) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    billingOperation = controller;
+    pending = true;
+    sendBtn.disabled = true;
+    const interaction = content.interaction_response;
+    const payload = {
+      ...content, context: collectPageContext(), thread_id: threadId,
+      client_capabilities: collectClientCapabilities(),
+      request_key: interaction ? interaction.submission_id : newSubmissionId(),
+    };
+    const retryKey = interaction ? 'form:' + interaction.submission_id : 'message:' + content.message;
+    const previous = unresolvedTurns.get(retryKey);
+    const turn = previous || { payload };
+    let ticket;
+    function ensureActive() {
+      if (signal.aborted) throw new Error('当前聊天已关闭。');
+    }
+    async function acquire(refresh) {
+      ensureActive();
+      const provider = window.BailingChatBilling;
+      if (!provider || typeof provider.getSession !== 'function') throw new Error('此入口需要登录后的套餐身份，请从业务系统进入。');
+      let session;
+      try { session = await provider.getSession({ entry: ENTRY, refresh, signal }); }
+      catch { throw new Error('未能取得套餐身份，请检查登录状态和套餐权限。'); }
+      ensureActive();
+      if (!session || typeof session.ticket !== 'string' || !session.ticket.trim() ||
+        typeof session.contextKey !== 'string' || !session.contextKey.trim()) throw new Error('缺少当前账户的有效套餐票据，请重新登录。');
+      if (billingContextKey && session.contextKey !== billingContextKey) {
+        invalidateBillingContext();
+        addMsg('a', '登录身份或套餐账户已切换，请在当前账户下重新提问。', true);
+        ensureActive();
+      }
+      billingContextKey = session.contextKey;
+      ticket = session.ticket;
+    }
+    async function post(path, body) {
+      let refreshed = false;
+      let retried = false;
+      for (;;) {
+        ensureActive();
+        try {
+          const result = await api(path, {
+            method: 'POST', signal, headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ...body, ticket }),
+          });
+          ensureActive();
+          return result;
+        } catch (error) {
+          ensureActive();
+          if (error.status === 401 && !refreshed) {
+            refreshed = true;
+            await acquire(true);
+          } else if (isNetworkError(error) && !retried) {
+            retried = true;
+            await sleep(RECOVER_DELAYS[0]);
+          } else throw error;
+        }
+      }
+    }
+    let accepted;
+    try {
+      setTyping(true);
+      await acquire(false);
+      ensureActive();
+      if (!interaction && !previous) {
+        setTyping(false);
+        addMsg('u', displayText, false);
+        history.push({ r: 'u', t: displayText });
+        setTyping(true);
+      }
+      unresolvedTurns.set(retryKey, turn); // 丢失创建回执时，重试同一消息继续使用原请求键和完整原始请求。
+      const knownJob = turn.jobId;
+      const response = knownJob ? { job_id: knownJob, done: false } : await post(`/chat/${ENTRY}`, turn.payload);
+      ensureActive();
+      if (!response.job_id && !response.done) throw new Error('未取得任务回执，请重试原消息。');
+      turn.jobId = response.job_id;
+      accepted = { accepted: true, job_id: response.job_id || '' };
+      if (onAccepted) onAccepted(accepted);
+      if (interaction && !knownJob) {
+        setTyping(false);
+        addMsg('u', displayText, false);
+        history.push({ r: 'u', t: displayText, j: response.job_id, i: normalizeInteractionMeta(interaction) });
+        setTyping(true);
+      }
+      let result = response;
+      const deadline = Date.now() + 5 * 60 * 1000;
+      let interval = 800;
+      while (!result.done && Date.now() < deadline) {
+        await sleep(interval);
+        ensureActive();
+        result = await post(`/chat/${ENTRY}/jobs/${encodeURIComponent(response.job_id)}/result`, { thread_id: turn.payload.thread_id });
+        ensureActive();
+        interval = Math.min(3000, Math.round(interval * 1.5));
+      }
+      if (result.done) unresolvedTurns.delete(retryKey);
+      setTyping(false);
+      const reply = result.done ? (planErrors[result.code || result.error] || result.reply || '（无内容）') : '任务已受理，仍在处理中，请勿重复发送。';
+      const jobId = result.done && !result.error ? response.job_id : undefined;
+      addMsg('a', reply, !!result.error, { jobId, refs: result.references, atts: result.attachments });
+      history.push({ r: 'a', t: reply, e: !!result.error, j: jobId, refs: result.references, atts: result.attachments });
+      return accepted;
+    } catch (error) {
+      if (!signal.aborted) {
+        if (!accepted && error.status && error.status < 500) unresolvedTurns.delete(retryKey);
+        setTyping(false);
+        const detail = planErrorMessage(error);
+        addMsg('a', detail, true);
+        history.push({ r: 'a', t: detail, e: true });
+        if (accepted) return accepted; // 已受理的表单保持只读，结果查询不会重新派发模型。
+        throw new Error(detail);
+      }
+      throw new Error('当前聊天已关闭。');
+    } finally {
+      if (billingOperation === controller) {
+        billingOperation = null; pending = false; sendBtn.disabled = false;
+        inputEl.focus();
+      }
+    }
+  }
+
   function normalizeRendererResponse(definition, message, response) {
     if (definition.type !== FORM_RENDERER_TYPE || definition.version !== 1) throw new Error('当前交互提交仅支持 bailing-form v1。');
     if (!message.jobId || message.jobId.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(message.jobId)) throw new Error('当前表单缺少有效来源消息，无法提交。');
@@ -1685,6 +1857,11 @@
   }
   function submitInteractionResponse(interaction, displayText) {
     if (pending) return Promise.reject(new Error('当前还有一条消息正在处理，请稍后再提交。'));
+    if (usesPlan()) {
+      return new Promise((resolve, reject) => {
+        void sendPlanTurn({ interaction_response: interaction }, displayText, resolve).catch(reject);
+      });
+    }
     pending = true; sendBtn.disabled = true;
     if (attachBtn) attachBtn.disabled = true;
     if (voiceBtn) voiceBtn.disabled = true;
@@ -1770,7 +1947,12 @@
   async function send() {
     const text = inputEl.value.trim();
     const att = (pendingAtt && pendingAtt.url) ? pendingAtt : null; // 只有上传成功（有 url）的才随消息发出
-    if ((!text && !att) || pending) return;
+    if ((!text && !att) || pending || !configReady) return;
+    if (usesPlan()) {
+      inputEl.value = ''; inputEl.style.height = 'auto';
+      await sendPlanTurn({ message: text }, text).catch(() => {});
+      return;
+    }
     pending = true; sendBtn.disabled = true; if (attachBtn) attachBtn.disabled = true;
     inputEl.value = ''; inputEl.style.height = 'auto'; clearPendingAtt();
     // 发给中枢的消息体 = 用户文字 + 图片 markdown（让 AI 拿到 URL 传给工具）；展示气泡只显示文字，图单独缩略图
@@ -1825,7 +2007,7 @@
   // 服务端为权威列表，本地仅保留评价/来源叠加。
   let syncing = false;
   async function syncServerHistory() {
-    if (pending || syncing) return;                       // 发送中不动历史，避免抢渲染
+    if (!configReady || usesPlan() || pending || syncing) return;                       // 发送中不动历史，避免抢渲染
     if (!visitorId && !TICKET) return;                    // 无可定位身份：服务端必空，免一趟请求
     syncing = true;
     try {
@@ -1839,8 +2021,12 @@
   wrap.querySelector('.bubble').addEventListener('click', () => {
     panel.classList.toggle('open');
     if (panel.classList.contains('open')) { inputEl.focus(); void syncServerHistory(); }
+    else invalidateBillingContext();
   });
-  wrap.querySelector('.minimize').addEventListener('click', () => panel.classList.remove('open'));
+  wrap.querySelector('.minimize').addEventListener('click', () => {
+    panel.classList.remove('open');
+    invalidateBillingContext();
+  });
   if (maximizeBtn) maximizeBtn.addEventListener('click', () => {
     setMaximized(!panel.classList.contains('maximized'));
   });
@@ -1849,7 +2035,8 @@
   if (restartBtn) restartBtn.addEventListener('click', () => {
     if (pending) return;                       // 处理中不切，避免半截会话
     threadId = newThreadId();
-    try { localStorage.setItem(LS_THREAD, threadId); } catch { /* 隐私模式 */ }
+    if (usesPlan()) unresolvedTurns.clear();
+    else { try { localStorage.setItem(LS_THREAD, threadId); } catch { /* 隐私模式 */ } }
     history = []; saveHistory();
     renderHistory();                           // 回到开场白
     inputEl.focus();
@@ -1952,6 +2139,9 @@
       cfg = { ...cfg, ...c };
     } catch { host.remove(); return; }
     if (cfg.enabled === false) { host.remove(); return; }
+    configReady = true;
+    if (usesPlan()) { cfg.upload = false; threadId = newThreadId(); }
+    else restoreVisitorHistory();
     titleEl.textContent = cfg.title || '在线咨询';
     brandEl.textContent = cfg.powered_by_visible === false ? '' : (cfg.powered_by_text || (cfg.brand ? `由 ${cfg.brand} 驱动` : ''));
     setAccent(cfg.color || '#7a5b3a');

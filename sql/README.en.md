@@ -76,3 +76,19 @@ Explicitly apply 067 before all new Core MySQL DLQ reads/writes, including nativ
 Explicitly apply 068 to the actual state and configuration databases before new Core MySQL Job/approval writes or notification reads/writes. `npm run db:init` handles only `state.mysql`; use official `migrateBailingHubCoreSchema` separately for an independent MySQL configuration database, or migrate once when shared. JSONL state needs no SQL, but its MySQL configuration database still needs migration. Startup never migrates automatically.
 
 Rollback preserves outbox, dead-letter links, replay markers, receipts and migration history. Old code does not process the new outbox, and old manifests may reject 068. Stop writers and validate a consistent recovery combination in isolation; never delete migration history to bypass checks. Restoring backups cannot undo sent messages. See the [0.9.4 upgrade guide](../docs/UPGRADE_v0.9.4.en.md) and [durable notifications](../docs/NOTIFICATION_DURABILITY.en.md).
+
+## 069 issuer policy and billing delegation
+
+Apply `069_issuer_billing_policy.sql` with the existing migrator. It creates four initially empty tables for issuer policy, per-account delegation, administrator changes, and action audit records. Existing identities, grants, and ledger entries are preserved. Revoke delegation or narrow scope through the admin API. Verify migration-ledger compatibility before a version rollback and retain audit history. [Integration contract](../docs/ISSUER_BILLING_DELEGATION.en.md)
+
+## 070 Chat entry usage-plan billing
+
+Apply `070_chat_entry_billing.sql` with the official migrator. It adds a nullable JSON column named `billing` to `bz_chat_entries`. Existing entries start with SQL NULL. Administrators can enable billing for individual entries. Apply the migration to both databases when configuration and state use separate databases. Check migration-ledger compatibility before rolling back.
+
+## 071 and 072 Organization model access
+
+`071_organization_service_sessions.sql` creates initially empty organization grant and session tables. Each grant binds one issuer, organization account, and service ID. A single ALTER adds `actor_type` and `issuer_id` to model requests. Previous employee requests default to `user` with a NULL issuer. Memberships, plans, balances, requests, and historical ledger entries keep their existing records.
+
+`072_organization_model_keys.sql` adds storage for administrator-issued model keys under the same grant. It stores a digest, revisions, and expiration conditions. An issuer used only with a direct key can have an empty API permission list. Short-lived session exchange requires the additional `organization:exchange` permission. Apply 071 and 072 in order with the official migrator to each separate configuration and state database in use. Back up the databases and check migration-ledger compatibility before rolling back.
+
+Migrations 073–075 introduce source-scoped billing account references, account model credentials and immutable model result ownership. Apply them in sequence with the normal migrator. Existing ledger entries keep their original attribution. Issuers can provision fresh accounts by their chosen identifiers.

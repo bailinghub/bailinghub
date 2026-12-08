@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Bailing.Connect;
 
@@ -19,6 +20,59 @@ public static class BailingConnect
         var body = JsonSerializer.Serialize(new Dictionary<string, object?> { ["uid"] = uid, ["exp"] = expiresAt });
         var payload = Base64Url(body);
         return $"v1.{payload}.{HmacHex(clientToken, payload)}";
+    }
+
+    /// <summary>Signs the session JSON object returned by a server-side usage exchange (expiresAt in Unix milliseconds).</summary>
+    public static string SignBillingTicket(string clientToken, string uid, string entryKey, JsonElement session, string? organizationId = null)
+    {
+        if (string.IsNullOrWhiteSpace(clientToken) || string.IsNullOrWhiteSpace(uid) || Encoding.UTF8.GetByteCount(uid) > 64
+            || entryKey == null || !Regex.IsMatch(entryKey, @"\Apub_[A-Za-z0-9_-]{8,64}\z"))
+            throw new ArgumentException("Invalid ticket secret, uid or entryKey");
+        if (session.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("A complete usage session is required", nameof(session));
+        string SessionField(string key)
+        {
+            if (!session.TryGetProperty(key, out var field) || field.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(field.GetString()))
+                throw new ArgumentException("Missing " + key, nameof(session));
+            return field.GetString()!;
+        }
+        var billing = new Dictionary<string, string> {
+            ["issuer_id"] = SessionField("issuerId"), ["user_id"] = SessionField("userId"), ["session_id"] = SessionField("sessionId"),
+        };
+        var accountId = SessionField("accountId");
+        if (organizationId == null) billing["account_id"] = accountId;
+        else if (!Regex.IsMatch(organizationId, @"\A(?:[^\x00-\x1f\x7f\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF]){1,128}\z")) throw new ArgumentException("organizationId must be a nonempty string");
+        else billing["organization_id"] = organizationId;
+        if (!session.TryGetProperty("expiresAt", out var expiry) || expiry.ValueKind != JsonValueKind.Number || !expiry.TryGetInt64(out var expiresAt))
+            throw new ArgumentException("expiresAt must be Unix milliseconds");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var exp = Math.Min(now + 300, expiresAt / 1000);
+        if (exp <= now) throw new ArgumentException("Usage session expired");
+        var signed = "v2." + Base64Url(JsonSerializer.Serialize(new { uid, exp, entry_key = entryKey, billing }));
+        return signed + "." + HmacHex(clientToken, signed);
+    }
+
+    /// <summary>Signs a server-issued account model ticket for the embedded visitor.</summary>
+    public static string SignAccountTicket(string clientToken, string entryKey, JsonElement ticket)
+    {
+        if (string.IsNullOrWhiteSpace(clientToken) || entryKey == null || !Regex.IsMatch(entryKey, @"\Apub_[A-Za-z0-9_-]{8,64}\z")
+            || ticket.ValueKind != JsonValueKind.Object) throw new ArgumentException("Invalid account model ticket or entry");
+        string Field(string key)
+        {
+            if (!ticket.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+                throw new ArgumentException("Missing " + key, nameof(ticket));
+            return value.GetString()!;
+        }
+        var uid = Field("actor_ref");
+        if (Field("kind") != "ticket" || Field("state") != "active" || Encoding.UTF8.GetByteCount(uid) > 64
+            || !ticket.TryGetProperty("expires_at", out var expiry) || expiry.ValueKind != JsonValueKind.Number || !expiry.TryGetInt64(out var expiresAt))
+            throw new ArgumentException("Invalid account model ticket fields");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var exp = Math.Min(now + 300, expiresAt / 1000);
+        if (exp <= now) throw new ArgumentException("Account model ticket expired");
+        var billing = new { issuer_id = Field("issuer_id"), account_id = Field("account_id"), ticket_id = Field("id") };
+        var signed = "v3." + Base64Url(JsonSerializer.Serialize(new { uid, exp, entry_key = entryKey, billing }));
+        return signed + "." + HmacHex(clientToken, signed);
     }
 
     public static string SignToolCall(string secret, long ts, string method, string pathWithQuery, string body = "", string onBehalfOf = "", string jobId = "")

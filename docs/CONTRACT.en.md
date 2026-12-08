@@ -86,6 +86,8 @@ The business system must verify the callback signature before consuming the payl
 
 ## Embedded Chat Streaming
 
+Read `billing.mode` and `billing.ticket_version` from the entry configuration. An `account_plan` entry uses the v2 business account API and a v3 web ticket. A `usage_plan` entry backed by a v1 usage session uses a v2 web ticket. Both modes require a ticket for protected result reads. [Embedded chat billing](CHAT_ENTRY_BILLING.en.md)
+
 ### Anonymous preview identity boundary
 
 The standalone preview link from the Chat Entries console is always anonymous.

@@ -14,6 +14,9 @@ import { isOriginalExecutorDelivery, type DeliveryRequeueInput, type DeliveryReq
 import { completionMatches, terminalNotifications } from '../../core/state/notification-outbox';
 import { insertNotificationEvents, MysqlNotificationOutbox } from './notification-outbox-mysql';
 
+// Jobs bound to this process's usage gateway must stay local even after a target changes kind.
+const localBillingExclusion = "AND JSON_EXTRACT(j.dispatch, '$.chat_billing_bound') IS NULL";
+
 /** mysql 后端：生产状态库。对应 sql/001_init_state.sql 的 bz_ 表。 */
 export class MysqlStore implements RuntimeStateStore {
   private pool!: Pool;
@@ -195,6 +198,7 @@ export class MysqlStore implements RuntimeStateStore {
         `SELECT * FROM bz_jobs j
           WHERE j.status='queued'
             AND j.target IN (${placeholders})
+            ${opts.setDispatchedAt ? localBillingExclusion : ''}
             AND (j.run_after IS NULL OR j.run_after <= ?)
             AND (
               j.thread_id IS NULL OR NOT EXISTS (
@@ -252,6 +256,7 @@ export class MysqlStore implements RuntimeStateStore {
       `SELECT * FROM bz_jobs j
         WHERE j.status='queued'
           AND j.target IN (${placeholders})
+          ${opts.setDispatchedAt ? localBillingExclusion : ''}
           AND (j.run_after IS NULL OR j.run_after <= ?)
           AND (
             j.thread_id IS NULL OR NOT EXISTS (

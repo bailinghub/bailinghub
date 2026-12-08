@@ -150,7 +150,7 @@ export class JsonlStore implements RuntimeStateStore {
     if (!targets.length) return null;
     const nowMs = Date.now();
     for (const job of this.jobs.values()) {
-      if (this.isClaimable(job, targets, nowMs)) {
+      if (!job.dispatch?.chat_billing_bound && this.isClaimable(job, targets, nowMs)) {
         return await this.updateJobIfStatus(job.job_id, ['queued'], {
           status: 'dispatched',
           executor_id: executorId,

@@ -311,7 +311,7 @@ test('MySQL 067 -> 068 migration preserves original rows and checksums, adds no 
     const [beforeDlq]: any = await h.pool!.query('SELECT * FROM bz_delivery_dlq');
     const [beforeMigrations]: any = await h.pool!.query('SELECT filename,checksum_sha256 FROM bz_schema_migrations ORDER BY filename');
     const result = await migrateBailingHubCoreSchema({ mysql: h.mysql!, logger: { log() {}, warn() {} } });
-    assert.deepEqual(result.appliedFiles, ['068_notification_outbox.sql']);
+    assert.deepEqual(result.appliedFiles, ['068_notification_outbox.sql', '069_issuer_billing_policy.sql', '070_chat_entry_billing.sql', '071_organization_service_sessions.sql', '072_organization_model_keys.sql']);
     const [afterJobs]: any = await h.pool!.query('SELECT * FROM bz_jobs');
     const [afterDlq]: any = await h.pool!.query('SELECT * FROM bz_delivery_dlq');
     assert.deepEqual(afterJobs, beforeJobs);
@@ -319,7 +319,7 @@ test('MySQL 067 -> 068 migration preserves original rows and checksums, adds no 
     assert.equal(afterDlq[0].event_id, null);
     assert.equal((await h.store.notificationOutbox.list()).length, 0);
     assert.equal((await migrateBailingHubCoreSchema({ mysql: h.mysql!, logger: { log() {}, warn() {} } })).appliedFiles.length, 0);
-    const [afterMigrations]: any = await h.pool!.query('SELECT filename,checksum_sha256 FROM bz_schema_migrations WHERE filename<>? ORDER BY filename', ['068_notification_outbox.sql']);
+    const [afterMigrations]: any = await h.pool!.query('SELECT filename,checksum_sha256 FROM bz_schema_migrations WHERE filename NOT IN (?) ORDER BY filename', [result.appliedFiles]);
     assert.deepEqual(afterMigrations, beforeMigrations);
   } finally { await h.close(); }
 });

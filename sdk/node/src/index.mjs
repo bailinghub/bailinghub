@@ -31,6 +31,41 @@ export function signTicket(clientToken, uid, { ttlSeconds = 7200, expiresAt } = 
   return `v1.${payload}.${hmacHex(clientToken, payload)}`;
 }
 
+/** Signs a short-lived widget ticket from the session returned by a server-side usage exchange. */
+export function signBillingTicket(clientToken, uid, entryKey, session, organizationId) {
+  if (typeof clientToken !== 'string' || !clientToken.trim() || typeof uid !== 'string' || !uid.trim() ||
+    Buffer.byteLength(uid) > 64 || typeof entryKey !== 'string' || !/^pub_[A-Za-z0-9_-]{8,64}$/.test(entryKey)) {
+    throw new TypeError('Invalid ticket secret, uid or entryKey');
+  }
+  if (!session || !['issuerId', 'userId', 'sessionId', 'accountId'].every((key) =>
+    typeof session[key] === 'string' && session[key].trim()) || !Number.isSafeInteger(session.expiresAt)) {
+    throw new TypeError('A complete usage session is required');
+  }
+  if (organizationId !== undefined && (typeof organizationId !== 'string' || !/^[^\u0000-\u001f\u007f\uD800-\uDFFF]{1,128}$/u.test(organizationId))) {
+    throw new TypeError('organizationId must be a nonempty string');
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const exp = Math.min(now + 300, Math.floor(session.expiresAt / 1000));
+  if (exp <= now) throw new Error('Usage session expired');
+  const billing = { issuer_id: session.issuerId, user_id: session.userId, session_id: session.sessionId,
+    ...(organizationId === undefined ? { account_id: session.accountId } : { organization_id: organizationId }) };
+  const signed = 'v2.' + b64url(JSON.stringify({ uid, exp, entry_key: entryKey, billing }));
+  return signed + '.' + hmacHex(clientToken, signed);
+}
+
+export function signAccountTicket(clientToken, entryKey, ticket) {
+  if (typeof clientToken !== 'string' || !clientToken.trim() || typeof entryKey !== 'string' || !/^pub_[A-Za-z0-9_-]{8,64}$/.test(entryKey)
+    || ticket?.kind !== 'ticket' || ticket.state !== 'active'
+    || !['id','issuer_id','account_id','actor_ref'].every(k => typeof ticket[k] === 'string' && ticket[k].trim())
+    || Buffer.byteLength(ticket.actor_ref) > 64 || !Number.isSafeInteger(ticket.expires_at)) throw new TypeError('Invalid account model ticket');
+  const now = Math.floor(Date.now() / 1000);
+  const exp = Math.min(now + 300, Math.floor(ticket.expires_at / 1000));
+  if (exp <= now) throw new Error('Account model ticket expired');
+  const billing = { issuer_id: ticket.issuer_id, account_id: ticket.account_id, ticket_id: ticket.id };
+  const signed = 'v3.' + b64url(JSON.stringify({ uid: ticket.actor_ref, entry_key: entryKey, exp, billing }));
+  return signed + '.' + hmacHex(clientToken, signed);
+}
+
 export function authzProbeResponse(secret, req, authorize) {
   const ok = verifyToolCall(secret, req);
   if (!ok) return { status: 401, body: { authorized: false, error: 'bad_signature' } };

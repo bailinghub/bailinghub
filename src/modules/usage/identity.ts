@@ -1,3 +1,7 @@
+import {
+  authenticateOrganizationModel, exchangeOrganizationSession, organizationServiceReady,
+  revokeOrganizationSession, validateOrganizationActor,
+} from './organization-identity';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
@@ -5,13 +9,14 @@ import type { UsageActor } from './contracts';
 import { UsageError, usageAssert } from './errors';
 import type { UsageRepository } from './repository';
 
-export const USAGE_ISSUER_PERMISSIONS = ['identity:exchange', 'identity:revoke', 'entitlements:write', 'allowance:grant', 'usage:read'] as const;
+export const USAGE_ISSUER_PERMISSIONS = ['identity:exchange', 'identity:revoke', 'entitlements:write', 'allowance:grant', 'usage:read', 'organization:exchange',
+  'accounts:grant', 'accounts:replace', 'accounts:reset', 'accounts:control', 'accounts:use', 'accounts:keys'] as const;
 export type UsageIssuerPermission = typeof USAGE_ISSUER_PERMISSIONS[number];
 export interface UsageIssuer {
   id: string; label: string; state: 'active' | 'suspended'; permissions: UsageIssuerPermission[];
   serviceIds: string[]; accountIds: string[]; revision: number; createdAt: number; updatedAt: number;
 }
-export interface UsageSessionContext {
+export interface UsageSessionContext extends UsageActor {
   sessionId: string; userId: string; accountId: string; issuerId: string; serviceId: string; expiresAt: number; modelAccess?: "service" | "token_gateway";
 }
 export interface UsageExchangeInput {
@@ -61,8 +66,8 @@ function sessionView(row: SessionRow): UsageSessionContext {
 function parseIssuerBody(value: unknown) {
   const body = usageFields(value, ['id', 'label', 'permissions', 'service_ids', 'account_ids'], ['id', 'label', 'permissions', 'service_ids']);
   const id = usageKey(body.id, 'id', 64), label = usageString(body.label, 'label');
-  usageAssert(Array.isArray(body.permissions) && body.permissions.length > 0 && body.permissions.length <= USAGE_ISSUER_PERMISSIONS.length
-    && body.permissions.every(p => USAGE_ISSUER_PERMISSIONS.includes(p)), 'USAGE_INVALID_INPUT', '请选择明确的服务端权限。', 400);
+  usageAssert(Array.isArray(body.permissions) && body.permissions.length <= USAGE_ISSUER_PERMISSIONS.length
+    && body.permissions.every(p => USAGE_ISSUER_PERMISSIONS.includes(p)), 'USAGE_INVALID_INPUT', '来源权限列表含有不受支持的值。', 400);
   usageAssert(Array.isArray(body.service_ids) && body.service_ids.length > 0 && body.service_ids.length <= 64, 'USAGE_INVALID_INPUT', '必须限定服务范围。', 400);
   const serviceIds = [...new Set(body.service_ids.map(v => usageKey(v, 'service_id')))];
   const accountIds = body.account_ids ?? [];
@@ -104,6 +109,11 @@ export class UsageIdentity {
     usageAssert(rows[0], 'USAGE_USER_NOT_FOUND', '需要已有的 AI 使用身份；后台管理账号不能直接作为使用身份。', 404);
   }
 
+  async getIssuer(id: string): Promise<UsageIssuer | null> {
+    const [rows] = await this.repository.getPool().query<IssuerRow[]>("SELECT * FROM bz_usage_issuers WHERE id=? AND state<>'deleted'", [id]);
+    return rows[0] ? issuerView(rows[0]) : null;
+  }
+
   async listIssuers(): Promise<UsageIssuer[]> {
     const [rows] = await this.repository.getPool().query<IssuerRow[]>("SELECT * FROM bz_usage_issuers WHERE state<>'deleted' ORDER BY id LIMIT 1000");
     return rows.map(issuerView);
@@ -121,7 +131,7 @@ export class UsageIdentity {
         return { issuer: saved, credential: null, created: false };
       }
       for (const accountId of [...input.accountIds].sort()) {
-        const [accounts] = await conn.query<RowDataPacket[]>('SELECT state FROM bz_usage_accounts WHERE id=? FOR SHARE', [accountId]);
+        const [accounts] = await conn.query<RowDataPacket[]>("SELECT state FROM bz_usage_accounts WHERE id=? AND kind IN ('personal','organization') FOR SHARE", [accountId]);
         usageAssert(accounts[0] && !['deleted','archived'].includes(accounts[0].state), 'USAGE_ACCOUNT_FORBIDDEN', '所选账户不存在或已删除，不能加入来源范围。', 403);
       }
       await conn.execute('INSERT INTO bz_usage_issuers (id,label,token_hash,state,permissions_json,service_ids_json,account_ids_json,revision,created_at,updated_at) VALUES (?,?,?,\'active\',?,?,?,1,?,?)',
@@ -140,7 +150,8 @@ export class UsageIdentity {
   }
 
   async requireIssuerAccount(issuer: UsageIssuer, accountId: string, serviceId?: string): Promise<void> {
-    usageAssert(await this.repository.getAccount(accountId), 'USAGE_ACCOUNT_FORBIDDEN', '账户不存在或已删除。', 403);
+    const account = await this.repository.getAccount(accountId);
+    usageAssert(account && (account.kind === 'personal' || account.kind === 'organization'), 'USAGE_ACCOUNT_FORBIDDEN', '账户不属于此用量接口。', 403);
     if (serviceId !== undefined) usageAssert(issuer.serviceIds.includes(serviceId), 'USAGE_FORBIDDEN', '此来源未获准管理该服务。', 403);
     if (issuer.accountIds.includes(accountId)) return;
     const [rows] = await this.repository.getPool().query<RowDataPacket[]>(
@@ -159,6 +170,7 @@ export class UsageIdentity {
     const input: UsageExchangeInput = { requestKey: usageKey(body.request_key, 'request_key'), tenant: usageString(body.tenant, 'tenant', 128, true), subject: usageString(body.subject, 'subject'),
       generation: usageString(body.generation ?? '', 'generation', 128, true), serviceId: usageKey(body.service_id, 'service_id'), ...(body.account_id !== undefined ? { accountId: usageKey(body.account_id, 'account_id') } : {}), ...(body.model_access === 'token_gateway' ? { modelAccess: 'token_gateway' as const } : {}) };
     usageAssert(issuer.serviceIds.includes(input.serviceId), 'USAGE_FORBIDDEN', '此身份来源未获准接入该服务。', 403);
+    if (input.accountId) await this.requireIssuerAccount(issuer, input.accountId);
     const requestHash = usageTokenHash(JSON.stringify(input));
     // Persist the identity fence independently of account/session creation. An existing
     // suspended generation is never reactivated, including a first exchange arriving
@@ -191,7 +203,7 @@ export class UsageIdentity {
       // Account -> membership -> user/session/issuer is also used by dispatch. Never
       // retain an identity lock while waiting for an existing personal or shared account.
       for (const id of [...new Set([personal.id, accountId])].sort()) await conn.query('SELECT id FROM bz_usage_accounts WHERE id=? FOR UPDATE', [id]);
-      const [accounts] = await conn.query<RowDataPacket[]>('SELECT a.id,a.state,m.state AS member_state FROM bz_usage_accounts a JOIN bz_usage_members m ON m.account_id=a.id AND m.user_id=? WHERE a.id=? FOR UPDATE', [user.id, accountId]);
+      const [accounts] = await conn.query<RowDataPacket[]>("SELECT a.id,a.state,m.state AS member_state FROM bz_usage_accounts a JOIN bz_usage_members m ON m.account_id=a.id AND m.user_id=? WHERE a.id=? AND a.kind IN ('personal','organization') FOR UPDATE", [user.id, accountId]);
       usageAssert(accounts[0]?.state === 'active' && accounts[0]?.member_state === 'active', 'USAGE_ACCOUNT_FORBIDDEN', '使用人无权使用该账户。', 403);
       const [currentUser] = await conn.query<UserRow[]>('SELECT id,state FROM bz_usage_users WHERE id=? FOR UPDATE', [user.id]);
       usageAssert(currentUser[0]?.state === 'active', 'USAGE_ACCOUNT_SUSPENDED', '使用身份已停用。', 403);
@@ -226,6 +238,30 @@ export class UsageIdentity {
     return `bhu_s_${createHmac('sha256', issuerToken).update(`bailing.usage-session.v1:${sessionId}`).digest('base64url')}`;
   }
 
+  organizationServiceReady(): Promise<boolean> { return organizationServiceReady(this.repository); }
+
+  async exchangeOrganization(token: string, value: unknown) {
+    const issuer = await this.authenticateIssuer(token, 'organization:exchange');
+    return exchangeOrganizationSession(this.repository, issuer.id, token, value);
+  }
+
+  async revokeOrganizationSession(token: string, value: unknown): Promise<void> {
+    const issuer = await this.authenticateIssuer(token, 'organization:exchange');
+    return revokeOrganizationSession(this.repository, issuer.id, token, value);
+  }
+
+  async authenticateModel(token: string): Promise<UsageSessionContext> {
+    if (token.startsWith('bhu_t_') || token.startsWith('bhu_a_')) {
+      const { authenticateExternalModelCredential } = await import('./external-account-access');
+      return authenticateExternalModelCredential(this.repository, token);
+    }
+    if (token.startsWith('bhu_k_')) {
+      const { authenticateOrganizationModelKey } = await import('./organization-model-key');
+      return authenticateOrganizationModelKey(this, token);
+    }
+    return token.startsWith('bhu_o_') ? authenticateOrganizationModel(this.repository, token) : this.authenticate(token);
+  }
+
   async authenticate(token: string): Promise<UsageSessionContext> {
     usageAssert(/^bhu_s_[A-Za-z0-9_-]{43}$/.test(token), 'USAGE_IDENTITY_REQUIRED', '需要独立的 AI 使用凭证。', 401);
     const [rows] = await this.repository.getPool().query<SessionRow[]>('SELECT * FROM bz_usage_sessions WHERE token_hash=?', [usageTokenHash(token)]);
@@ -238,11 +274,34 @@ export class UsageIdentity {
     return actor;
   }
 
+  /** Only a verified, entry-scoped host signature may identify a session by its non-secret id. */
+  async authenticateChatSession(sessionId: string, issuerId: string, userId: string, accountId: string, kind: 'personal' | 'organization'): Promise<UsageSessionContext> {
+    return this.repository.withTransaction(async conn => {
+      const [accounts] = await conn.query<RowDataPacket[]>('SELECT kind FROM bz_usage_accounts WHERE id=? FOR UPDATE', [accountId]);
+      const [sessions] = await conn.query<SessionRow[]>('SELECT * FROM bz_usage_sessions WHERE id=? AND issuer_id=? AND user_id=? AND account_id=?', [sessionId, issuerId, userId, accountId]);
+      usageAssert(accounts[0]?.kind === kind && sessions[0], 'CHAT_BILLING_SCOPE_MISMATCH', '票据与使用人或扣费账户不匹配。', 403);
+      const actor = sessionView(sessions[0]);
+      await this.validateActor(conn, actor);
+      return actor;
+    });
+  }
+
   /** Caller holds the account lock before this validator, shared with dispatch and revocation. */
   async validateActor(conn: PoolConnection, actor: UsageActor & { serviceId?: string }): Promise<void> {
+    if (actor.actorType === 'account_credential') {
+      const { validateExternalAccountActor } = await import('./external-account-access');
+      return validateExternalAccountActor(conn, actor);
+    }
+    if (actor.actorType === 'organization_service') {
+      if (actor.sessionId.startsWith('orgkey:')) {
+        const { validateOrganizationModelKey } = await import('./organization-model-key');
+        return validateOrganizationModelKey(this, conn, actor);
+      }
+      return validateOrganizationActor(conn, actor);
+    }
     const [rows] = await conn.query<RowDataPacket[]>(`SELECT s.*,u.state AS user_state,i.state AS issuer_state,i.revision AS current_issuer_revision,
       a.state AS account_state,m.state AS member_state FROM bz_usage_sessions s JOIN bz_usage_users u ON u.id=s.user_id
-      JOIN bz_usage_issuers i ON i.id=s.issuer_id JOIN bz_usage_accounts a ON a.id=s.account_id
+      JOIN bz_usage_issuers i ON i.id=s.issuer_id JOIN bz_usage_accounts a ON a.id=s.account_id AND a.kind IN ('personal','organization')
       JOIN bz_usage_members m ON m.account_id=s.account_id AND m.user_id=s.user_id WHERE s.id=? FOR UPDATE`, [actor.sessionId]);
     const row = rows[0];
     usageAssert(row && row.user_id === actor.userId && row.account_id === actor.accountId && (!actor.serviceId || row.service_id === actor.serviceId), 'USAGE_ACCOUNT_FORBIDDEN', '使用凭证与原账户或服务不匹配。', 403);
@@ -297,6 +356,7 @@ export function getUsageIdentity(repository: UsageRepository): UsageIdentity {
   if (!identity) { identity = new UsageIdentity(repository); identities.set(repository, identity); repository.setActorValidator((conn, actor) => identity!.validateActor(conn, actor)); }
   return identity;
 }
+export function authenticateUsageModelRequest(identity: UsageIdentity, req: IncomingMessage): Promise<UsageSessionContext> { return identity.authenticateModel(bearer(req)); }
 export function authenticateUsageRequest(identity: UsageIdentity, req: IncomingMessage): Promise<UsageSessionContext> { return identity.authenticate(bearer(req)); }
 export async function authenticateUsageIssuerRequest(identity: UsageIdentity, req: IncomingMessage, permission: UsageIssuerPermission): Promise<{ issuer: UsageIssuer; token: string }> {
   const token = bearer(req); return { issuer: await identity.authenticateIssuer(token, permission), token };

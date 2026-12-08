@@ -15,6 +15,7 @@ import {
 import { fmtDisplayTimeFull } from '../../core/platform/time';
 import { SEND_MAX_CALLS, SEND_TOOL_NAME } from '../../core/targets/adapter';
 import { readOpenAiChatCompletion, type OpenAiChatStreamResult } from '../llm/openai-chat-stream';
+import { UsageError } from '../../modules/usage/errors';
 import type { ToolExecutionUncertainty } from '../../core/contracts/tools';
 
 /** 初始语义预载之外，单任务允许模型追加检索工具的次数。避免同义改写形成无界模型轮次。 */
@@ -82,10 +83,15 @@ export const llmAdapter: TargetAdapter = {
     const credName = String(tc['credential'] ?? '');
     const dbCred = tc['_db_credential'] as ResolvedCredential | undefined;
     const cred = (ctx.cfg.llmCredentials[credName] as ResolvedCredential | undefined) ?? dbCred;
-    if (!cred) return { ok: false, output: {}, error: `未配置 llm 凭据: ${credName || '(空)'}（config.json 或后台「模型凭证」均未找到）` };
+    const billed = ctx.chatBilling;
+    if (Object.hasOwn(ctx.metadata, 'chat_billing') && !billed) return { ok: false, output: {}, error: 'USAGE_ACCOUNT_FORBIDDEN' };
+    if (billed && (ctx.userImages?.length || ctx.userAudio?.length || ctx.userFiles?.length)) {
+      return { ok: false, output: {}, transient: false, error: 'USAGE_UNSUPPORTED_INPUT' };
+    }
+    if (!billed && !cred) return { ok: false, output: {}, error: `未配置 llm 凭据: ${credName || '(空)'}（config.json 或后台「模型凭证」均未找到）` };
 
     // 模型解析：路由指定 > 凭证默认模型；都没有是配置错误（不写死任何一家模型名）
-    const model = String(tc['model'] ?? dbCred?.default_model ?? '');
+    const model = billed?.serviceId ?? String(tc['model'] ?? dbCred?.default_model ?? '');
     if (!model) return { ok: false, output: {}, error: `路由未指定 model 且凭证 ${credName} 无默认模型` };
     const t0 = Date.now();
     const streamingEnabled = !!ctx.stream && tc['streaming'] !== false;
@@ -200,7 +206,7 @@ export const llmAdapter: TargetAdapter = {
     // selectedDefs 两种模式共用：检索模式预载 + search_tools 追加；渐进模式 find_tools 追加。
     const hasBizTools = !!ctx.tools && ctx.tools.llmTools.length > 0;
     const selectedDefs = new Map<string, unknown>();
-    let retrievalOn = hasBizTools && !!ctx.tools!.retrievalMode;
+    let retrievalOn = !billed && hasBizTools && !!ctx.tools!.retrievalMode;
     let progressiveOn = hasBizTools && ctx.tools!.progressive;
     if (retrievalOn) {
       // 按用户原始问题预载相关工具；检索运行时不可用（索引/凭证/embedding 临时挂）→ 降级回 progressive，留痕
@@ -256,7 +262,7 @@ export const llmAdapter: TargetAdapter = {
     }
     // 时间锚点：LLM 不知道"现在"，不注入就会凭训练数据编造时间。与会话背景里逐条消息时间共用同一个展示时区转换（见 time.ts），
     // 确保「当前时间」与历史消息时间同一基准、不再差 8 小时；精确到分钟（秒级会让每次请求的 system 都变、击穿上游 prompt cache）。
-    sys += (sys ? '\n\n' : '') + `当前时间：${fmtDisplayTimeFull(Date.now())}。涉及日期/时间的回答以此为准。`;
+    sys += (sys ? '\n\n' : '') + `当前时间：${fmtDisplayTimeFull(billed?.promptTime ?? Date.now())}。涉及日期/时间的回答以此为准。`;
     // 渠道输出风格：由入站渠道按自身渲染能力注入 metadata.reply_hint（如企微聊天窗不渲染 Markdown → 要求纯文本无 emoji）；
     // 能渲染 md 的入口（网页嵌入聊天组件等）不注入、行为不变。放在最后——格式约束靠近生成处更易被遵守。
     const replyHint = typeof ctx.metadata?.['reply_hint'] === 'string' ? String(ctx.metadata['reply_hint']).trim() : '';
@@ -299,7 +305,7 @@ export const llmAdapter: TargetAdapter = {
         : ctx.tools!.llmTools.map((t) => t.function.name);     // 全量内联
       ctx.audit?.('llm_request', {
         model, tool_mode: toolMode,
-        credential_source: tc['_credential_source'] === 'config' || tc['_credential_source'] === 'db' ? tc['_credential_source'] : 'unknown',
+        credential_source: billed ? 'model_service' : tc['_credential_source'] === 'config' || tc['_credential_source'] === 'db' ? tc['_credential_source'] : 'unknown',
         tools_total: hasBizTools ? ctx.tools!.llmTools.length : 0,
         tools_offered: toolsOffered,
         ...(retrievalOn ? { retrieval_query: (ctx.userQuery || ctx.input).slice(0, 200) } : {}),
@@ -319,7 +325,7 @@ export const llmAdapter: TargetAdapter = {
 
     let imagesStripped = false;
     const timeoutMs = Number(tc['_timeout_ms']) > 0 ? Number(tc['_timeout_ms']) : 120000;
-    const url = `${cred.base_url.replace(/\/$/, '')}/chat/completions`;
+    const url = cred ? `${cred.base_url.replace(/\/$/, '')}/chat/completions` : '';
     let totalTokens = 0;
     let toolCallsUsed = 0;
     let visionCallsUsed = 0;     // see_image 调用计数（独立于业务 max_calls）
@@ -468,6 +474,17 @@ export const llmAdapter: TargetAdapter = {
     }
 
     async function chatOnce(toolsArr: Array<Record<string, unknown>> | undefined, round: number): Promise<{ completion: OpenAiChatStreamResult; streamedProtocolMarker?: string } | { err: AdapterResult }> {
+      if (billed) {
+        // Use the durable provider response for the tool loop. All authentication and dispatch decisions stay in the gateway.
+        try {
+          const response = await billed.complete({ messages, ...(toolsArr ? { tools: toolsArr } : {}),
+            ...(typeof tc.temperature === 'number' ? { temperature: tc.temperature } : {}) });
+          return { completion: await readOpenAiChatCompletion(response) };
+        } catch (error) {
+          return { err: { ok: false, output: {}, transient: false, usage: { duration_ms: Date.now() - t0 },
+            error: error instanceof UsageError ? error.code : 'USAGE_SERVICE_UNAVAILABLE' } };
+        }
+      }
       let lastRequestChars = 0;
       const request = async (stream: boolean): Promise<{ resp: Response } | { err: AdapterResult; status?: number; text?: string }> => {
         const body: Record<string, unknown> = { model, messages, stream };

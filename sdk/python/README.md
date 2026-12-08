@@ -5,14 +5,15 @@
 ## 安装
 
 ```bash
-pip install bailing-connect
+python3 -m pip install "bailing-connect @ git+https://github.com/bailinghub/bailinghub.git@v0.12.0#subdirectory=sdk/python"
 ```
 
-仓库内本地验证：
+也可以从 v0.12.0 源码根目录运行 `python3 -m pip install ./sdk/python`。安装完成后用 `from bailing_connect import sign_account_ticket` 导入网页签票函数。
+
+在 Core 源码根目录运行示例
 
 ```bash
 python3 sdk/python/examples/build_spec.py > tools.json
-python3 sdk/python/examples/build_spec.py | npm run sdk:test-python
 ```
 
 ## 生成工具源
@@ -105,6 +106,17 @@ job = hub.run(
 result = hub.get_job(job["job_id"])
 hub.send("notice_1001", "team-im", "user_001", "任务已完成")
 ```
+
+### 套餐计费入口
+
+宿主后端用可信来源凭据调用 `POST /usage/v2/model-tickets`，传入当前付款编号 `account_id`、访客引用 `actor_ref` 和本次签发的 `request_key`。用回执签发网页小助手票据。
+
+```python
+from bailing_connect import sign_account_ticket
+ticket = sign_account_ticket(client_token, entry_key, receipt)
+```
+
+网页通过 `getSession` 取得签好的短票和稳定的 `contextKey`。来源凭据、入口签发密钥和模型 bearer 保存在服务端。[账户签票与切换流程](../../docs/CHAT_ENTRY_BILLING.md)
 
 ## 声明字段的省略与显式值
 

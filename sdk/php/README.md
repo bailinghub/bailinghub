@@ -5,22 +5,23 @@
 
 ## 安装
 
-未发布 packagist 前三种方式任选：
+从 Core v0.12.0 的发行附件下载并解压。可在同一发行页下载 `SHA256SUMS.txt` 核对归档。
 
 ```bash
-# ① 从你的中枢直接下载（控制台「工具源 → 接入说明」也有此链接）
-curl -O https://<中枢域名>/connect/bailing-connect-php.tgz && tar -xzf bailing-connect-php.tgz
+curl -fLO https://github.com/bailinghub/bailinghub/releases/download/v0.12.0/bailing-connect-php.tgz
+tar -xzf bailing-connect-php.tgz
 ```
 
-```jsonc
-// ② composer.json（path 仓库，指向解压/克隆出来的目录）
+将下列字段合入业务项目的 `composer.json`。首次安装运行 `composer install`。已有 lockfile 时运行 `composer update bailing/connect`。相对目录从业务项目根目录计算。
+
+```json
 {
   "repositories": [{ "type": "path", "url": "./bailing-connect-php" }],
-  "require": { "bailing/connect": "*" }
+  "require": { "bailing/connect": "*@dev" }
 }
 ```
 
-或 ③ 直接拷贝 `src/` 目录进项目。零依赖，怎么引都行；请保留完整目录结构，避免可选模块 class not found。
+自部署实例也提供 `/connect/bailing-connect-php.tgz`，内容随该实例的 Core 版本更新。使用自有加载器时，将命名空间 `Bailing\Connect\` 映射到完整的 `src/`。
 
 ## 第一步：标注解
 
@@ -216,8 +217,8 @@ $hub->send('notice_1001', 'team-im', 'user_001', '任务已完成');
 `AgentAuth` 是现有 SDK 的可选模块，不是第二套 SDK。业务网页先用自己的登录态确定当前操作人，后端再用接入方 Client Token 调中枢：
 
 完整的组件关系、配置归属与非 PHP HTTP 契约分别见
-[Agent Client v1 接入指南](../../docs/AGENT_CLIENT_QUICKSTART.md) 和
-[Agent Auth v1](../../docs/AGENT_AUTH_API.md)。
+[Agent Client v1 接入指南](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/AGENT_CLIENT_QUICKSTART.md) 和
+[Agent Auth v1](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/AGENT_AUTH_API.md)。
 
 ```php
 $agentAuth = new \Bailing\Connect\AgentAuth('https://hub.example.com', $clientToken);
@@ -264,7 +265,7 @@ $session = $agentAuth->updateSubjectDisplay($sessionId, null);
 
 名称由业务后端从真实记录读取，不参与身份或权限判断；更新只允许当前接入方自己的有效会话。
 旧授权没有名称时显示待同步，不需要重新登录或重建连接。详见
-[授权名称与三方职责](../../docs/AGENT_SUBJECT_DISPLAY.md)。
+[授权名称与三方职责](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/AGENT_SUBJECT_DISPLAY.md)。
 
 ## CI 集成
 
@@ -273,3 +274,59 @@ php examples/build-spec.php > public/.well-known/bailing/tools.json  # 构建失
 ```
 
 —— 百灵中枢
+
+
+## 按业务账户管理套餐
+
+服务端使用来源凭据创建 `Bailing\Connect\UsageClient`。用 `listAccountPlans()` 读取获准模板，保存业务订单的 `request_key`、`account_id` 和所选 `plan_id` 后调用 `grantAccountPlan($input)`。用 `getAccountPlanSummary($accountId)` 查看当前权益。重置和更换分别使用 `resetAccountAllowance($input)` 和 `replaceAccountPlan($input)`，提交当前发放的 `expected_revision`。回包丢失时复用原键和原参数。[v2 账户与模型访问契约](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/EXTERNAL_BILLING_ACCOUNTS.md)
+
+## 嵌入式聊天使用账户套餐
+
+宿主后端用可信来源凭据调用 `POST /usage/v2/model-tickets`，传入当前付款编号 `account_id`、访客引用 `actor_ref` 和本次签发的 `request_key`。用回执签发网页小助手票据。
+
+```php
+$ticket = Ticket::signAccountTicket($clientToken, $entryKey, $receipt);
+```
+
+网页通过 `getSession` 取得签好的短票和稳定的 `contextKey`。来源凭据、入口签发密钥和模型 bearer 保存在服务端。[账户签票与切换流程](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/CHAT_ENTRY_BILLING.md)
+
+## 组织服务模型调用
+
+业务服务端可以直接使用管理员为组织签发的模型 Key。示例中的 `$operationId` 是业务后端随请求持久化的原始操作号。新的模型调用分配新号，查询或恢复同一调用时沿用原号。
+
+```php
+use Bailing\Connect\UsageModelClient;
+
+$model = new UsageModelClient($hubUrl, $organizationModelKey);
+$items = $model->listModels()['items'];
+$request = ['operation_id' => $operationId, 'service_id' => $selectedServiceId,
+    'messages' => [['role' => 'user', 'content' => '请返回数字 7']]];
+$receipt = $model->requestModel($request);
+```
+
+从 `listModels()` 的当前目录选择 `service_id`。需要流式输出时，用 `streamModel($request, $onEvent)` 提交一次；回调按到达顺序收到 `started`、`provider`、`operation` 事件，返回值为最终的操作回执。普通和流式提交是同一请求的两种选择。连接中断或进程重启后，优先用 `getModelRequest($operationId)` 查询。收到 `USAGE_OPERATION_NOT_FOUND` 且仍需提交时，重放已保存的原号及原请求体。模型完成与结算可先后发生，按原号核对 `result_state`、`billing_state` 和 `billed_usd`。
+
+也可由获准的业务后端用来源凭据换取五分钟的组织会话。来源须获 `organization:exchange` 授权，账户与服务须在来源授权范围。后端发起换票前先校验业务来访方，从受信映射选择组织。签发的模型 Key 和短期用量凭据均可交给同一个 `UsageModelClient`。
+
+```php
+use Bailing\Connect\UsageClient;
+use Bailing\Connect\UsageModelClient;
+
+$issuer = new UsageClient($hubUrl, $issuerToken);
+$opened = $issuer->exchangeOrganizationSession([
+    'account_id' => $accountId, 'service_id' => $exchangeServiceId, 'request_key' => $exchangeKey,
+]);
+$model = new UsageModelClient($hubUrl, $opened['credential']);
+```
+
+`request_key` 仅标识一次换票。换票回执丢失可用相同请求键与原参数恢复；短期凭据到期后用新换票键获取同一组织的新会话，继续核对原模型操作。指定会话可通过 `$issuer->revokeOrganizationSession(['account_id' => $accountId, 'service_id' => $exchangeServiceId, 'session_id' => $opened['session']['sessionId']])` 撤销。组织模型 Key 由管理员单独签发和撤销。组织服务账单的 `actor_type` 为 `organization_service`，`user_id` 为 `null`。
+
+命令行示例读取环境变量 `BAILING_HUB_URL` 和 `BAILING_MODEL_KEY`。换票模式改设 `BAILING_USAGE_ISSUER_TOKEN`、`BAILING_ACCOUNT_ID`、`BAILING_EXCHANGE_SERVICE_ID` 和 `BAILING_EXCHANGE_KEY`。在 SDK 目录下执行：
+
+```sh
+php examples/organization-model.php models
+php examples/organization-model.php request < saved-request.json
+php examples/organization-model.php result original-operation-id
+```
+
+流式提交可运行 `php examples/organization-model.php stream < saved-request.json`。模型 Key、来源凭据及组织会话凭据保存在受控服务端。[可执行示例](examples/organization-model.php)

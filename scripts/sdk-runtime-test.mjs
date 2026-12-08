@@ -57,6 +57,8 @@ async function closeServer(server) {
 }
 
 console.log('— SDK runtime helpers');
+const organizationModel = run(process.execPath, ['scripts/sdk-organization-model-test.mjs']);
+ok('PHP SDK organization exchange, direct model key, streaming and recovery', organizationModel.status === 0, organizationModel.stderr || organizationModel.stdout);
 const nodeUsage = run(process.execPath, ['--test', 'sdk/node/tests/usage.test.mjs']);
 ok('Node billing issuer transport boundaries', nodeUsage.status === 0, nodeUsage.stderr || nodeUsage.stdout);
 const phpUsage = run(process.env.BAILING_SDK_PHP7_BINARY || 'php', ['sdk/php7/tests/usage-client.php']);

@@ -1,3 +1,5 @@
+import { validateClientFunctionConfig } from './client-function-calling';
+import { activeOrganizationGrants } from './organization-references';
 import { validatePricingBinding } from './pricing';
 import { validateModelToolConfig } from './model-tools';
 import { outputBudgetPolicy } from './output-budget';
@@ -37,6 +39,11 @@ export function usageHash(v: unknown): string {
   return createHash("sha256").update(stable(v)).digest("hex");
 }
 export function operationIdKey(actor: UsageActor, operationId: string): string {
+  // The employee namespace predates service principals; keep all historic operation IDs addressable.
+  if (actor.actorType === 'organization_service' || actor.actorType === 'account_credential') {
+    usageAssert(actor.issuerId && actor.principalId && actor.principalId === actor.userId, 'USAGE_ACCOUNT_FORBIDDEN', 'Invalid usage principal.', 403);
+    return usageHash([actor.actorType, actor.issuerId, actor.accountId, operationId]);
+  }
   return usageHash([actor.userId, actor.accountId, operationId]);
 }
 function json<T>(v: unknown): T {
@@ -149,19 +156,21 @@ export class UsageRepository {
       "Account is suspended.",
       403,
     );
-    const m = (
-      await rows(
-        c,
-        "SELECT state FROM bz_usage_members WHERE account_id=? AND user_id=? FOR UPDATE",
-        [a.accountId, a.userId],
-      )
-    )[0];
-    usageAssert(
-      m?.state === "active",
-      "USAGE_ACCOUNT_FORBIDDEN",
-      "Membership is not active.",
-      403,
-    );
+    if (a.actorType !== 'organization_service' && a.actorType !== 'account_credential') {
+      const m = (
+        await rows(
+          c,
+          "SELECT state FROM bz_usage_members WHERE account_id=? AND user_id=? FOR UPDATE",
+          [a.accountId, a.userId],
+        )
+      )[0];
+      usageAssert(
+        m?.state === "active",
+        "USAGE_ACCOUNT_FORBIDDEN",
+        "Membership is not active.",
+        403,
+      );
+    }
     usageAssert(
       this.validator,
       "METERING_UNAVAILABLE",
@@ -170,7 +179,7 @@ export class UsageRepository {
     );
     await this.validator(c, a);
   }
-  private async mutate<T>(
+  async mutate<T>(
     c: PoolConnection,
     domain: string,
     id: string,
@@ -277,13 +286,24 @@ export class UsageRepository {
   async createAccount(i: CreateUsageAccountInput): Promise<UsageAccount> {
     return this.withTransaction((c) => this.createAccountInTransaction(c, i));
   }
+  private async withExternalIdentities(saved: Row[]): Promise<UsageAccount[]> {
+    const items = saved.map(account);
+    const external = new Map(items.filter(a => a.kind === null).map(a => [a.id, a]));
+    if (external.size > 0) {
+      const bindings = await rows(this.pool(), 'SELECT account_id,issuer_id,account_ref FROM bz_usage_external_accounts WHERE account_id IN (?)', [[...external.keys()]]);
+      for (const binding of bindings) {
+        external.get(binding.account_id)!.externalIdentity = { issuerId: binding.issuer_id, accountId: binding.account_ref.toString('utf8') };
+      }
+    }
+    return items;
+  }
   async getAccount(id: string, includeArchived = false): Promise<UsageAccount | null> {
     const r = (
       await rows(this.pool(), `SELECT * FROM bz_usage_accounts WHERE id=? AND state<>'deleted'${includeArchived ? "" : " AND state<>'archived'"}`, [
         id,
       ])
     )[0];
-    return r ? account(r) : null;
+    return r ? (await this.withExternalIdentities([r]))[0]! : null;
   }
   async listAccounts(
     i: { userId?: string; limit?: number; before?: string; archived?: boolean } = {},
@@ -295,7 +315,7 @@ export class UsageRepository {
       [...(i.userId ? [i.userId] : []), i.before ?? "~", limit + 1],
     );
     return {
-      items: r.slice(0, limit).map(account),
+      items: await this.withExternalIdentities(r.slice(0, limit)),
       nextCursor: r.length > limit ? r[limit - 1]!.id : null,
     };
   }
@@ -308,7 +328,8 @@ export class UsageRepository {
     actor: string;
   }): Promise<{ revision: number }> {
     return this.withTransaction(async (c) => {
-      await this.lockAccount(c, i.accountId);
+      const target = await this.lockAccount(c, i.accountId);
+      usageAssert(target.kind !== null, 'USAGE_ACCOUNT_FORBIDDEN', 'External account access is managed by its business issuer.', 403);
       return this.mutate(
         c,
         "membership:" + i.accountId,
@@ -405,6 +426,7 @@ export class UsageRepository {
       const current = (await rows(c, 'SELECT id,label,revision,state FROM bz_usage_services WHERE id=? FOR SHARE', [id]))[0];
       usageAssert(current && current.state !== 'deleted', 'USAGE_SERVICE_NOT_FOUND', '模型服务不存在或已删除。', 404);
       const sources = serviceReferenceSources(id);
+      const organizationGrantCount = await activeOrganizationGrants(c, 'service_id', id);
       const counts = async (source: { from: string; where: string; params: unknown[] }) =>
         Number((await rows(c, `SELECT COUNT(*) AS total FROM ${source.from} WHERE ${source.where}`, source.params))[0]!.total);
       // All ordinary reads share the same transaction snapshot, including totals.
@@ -414,7 +436,8 @@ export class UsageRepository {
       const requests = await rows(c, `SELECT r.account_id,a.label AS account_label,r.operation_id,r.state,r.result_state FROM ${sources.requests.from} LEFT JOIN bz_usage_accounts a ON a.id=r.account_id WHERE ${sources.requests.where} ORDER BY r.created_at,r.id LIMIT 20`, sources.requests.params);
       return {
         service: { id: current.id as string, label: current.label as string, revision: Number(current.revision) },
-        deletable: true,
+        deletable: !organizationGrantCount,
+        organization_service_grants: organizationGrantCount,
         plans: { total: planTotal, truncated: planTotal > plans.length, items: plans.map(p => ({ id: p.id as string, label: p.label as string })) },
         accounts: { total: accountTotal, truncated: accountTotal > accounts.length, items: accounts.map(a => ({
           id: a.account_id as string, label: String(a.label ?? a.account_id), kind: String(a.kind ?? 'unknown'), state: String(a.state ?? 'unknown'),
@@ -437,6 +460,7 @@ export class UsageRepository {
       const current = (await rows(c, 'SELECT * FROM bz_usage_services WHERE id=? FOR UPDATE', [i.id]))[0];
       usageAssert(current && current.state !== 'deleted', 'USAGE_SERVICE_NOT_FOUND', '模型服务不存在或已删除。', 404);
       usageAssert(Number(current.revision) === i.expectedRevision, 'USAGE_REVISION_CONFLICT', '模型服务已变化，请刷新后再删除。');
+      usageAssert(await activeOrganizationGrants(c, 'service_id', i.id) === 0, 'USAGE_RESOURCE_IN_USE', '请先撤销此服务的组织模型授权。', 409);
       const now = await this.now(c);
       // The service lock serializes model admission and plan writers. Lock every
       // affected plan before removing this identity; no grant or request snapshot
@@ -483,6 +507,7 @@ export class UsageRepository {
         "timeoutMs",
         "contextWindowTokens",
         "inputModalities",
+        "clientFunctionCalling",
         "purpose",
         "tool",
         "pricing",
@@ -490,6 +515,7 @@ export class UsageRepository {
       "service config",
     );
     validateModelToolConfig(i.config);
+    validateClientFunctionConfig(i.config);
     if (i.config.pricing !== undefined) validatePricingBinding(i.config.pricing);
     if (i.config.pricing) usageAssert(i.config.pricing.kind === (i.config.purpose === "tool" ? "image" : "chat"), "USAGE_INVALID_INPUT", "参考价格类型与服务用途不一致。", 400);
     if (i.config.contextWindowTokens !== undefined)

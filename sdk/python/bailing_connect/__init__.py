@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -47,6 +48,50 @@ def sign_ticket(client_token: str, uid: str, ttl_seconds: int = 7200, expires_at
     exp = int(expires_at if expires_at is not None else time.time() + ttl_seconds)
     payload = _b64url(json.dumps({"uid": subject, "exp": exp}, ensure_ascii=False, separators=(",", ":")))
     return "v1." + payload + "." + _hmac_hex(client_token, payload)
+
+
+def sign_billing_ticket(client_token: str, uid: str, entry_key: str, session: Dict[str, Any],
+                        organization_id: Optional[str] = None) -> str:
+    """Sign a short-lived widget ticket from the server-side usage exchange session."""
+    if (not isinstance(client_token, str) or not client_token.strip()
+            or not isinstance(uid, str) or not uid.strip() or len(uid.encode("utf-8")) > 64
+            or not isinstance(entry_key, str) or not re.fullmatch(r"pub_[A-Za-z0-9_-]{8,64}", entry_key)):
+        raise ValueError("Invalid ticket secret, uid or entry_key")
+    if not isinstance(session, dict) or not all(isinstance(session.get(k), str) and session[k].strip()
+            for k in ("issuerId", "userId", "sessionId", "accountId")) or type(session.get("expiresAt")) is not int:
+        raise ValueError("A complete usage session is required")
+    if organization_id is not None and (not isinstance(organization_id, str) or not re.fullmatch(r"[^\x00-\x1f\x7f\ud800-\udfff]{1,128}", organization_id)):
+        raise ValueError("organization_id must be a nonempty string")
+    now = int(time.time())
+    exp = min(now + 300, session["expiresAt"] // 1000)
+    if exp <= now:
+        raise ValueError("Usage session expired")
+    billing = {"issuer_id": session["issuerId"], "user_id": session["userId"], "session_id": session["sessionId"]}
+    if organization_id is None:
+        billing["account_id"] = session["accountId"]
+    else:
+        billing["organization_id"] = organization_id
+    payload = {"uid": uid, "exp": exp, "entry_key": entry_key, "billing": billing}
+    signed = "v2." + _b64url(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    return signed + "." + _hmac_hex(client_token, signed)
+
+
+def sign_account_ticket(client_token: str, entry_key: str, ticket: Dict[str, Any]) -> str:
+    """Sign a widget-only ticket using an active server-side model ticket receipt."""
+    if (not isinstance(client_token, str) or not client_token.strip() or not isinstance(entry_key, str)
+            or not re.fullmatch(r"pub_[A-Za-z0-9_-]{8,64}", entry_key) or not isinstance(ticket, dict)
+            or ticket.get("kind") != "ticket" or ticket.get("state") != "active"
+            or not all(isinstance(ticket.get(k), str) and ticket[k].strip() for k in ("id", "actor_ref", "account_id", "issuer_id"))
+            or len(ticket["actor_ref"].encode("utf-8")) > 64 or type(ticket.get("expires_at")) is not int):
+        raise ValueError("Invalid account model ticket")
+    now = int(time.time())
+    exp = min(now + 300, ticket["expires_at"] // 1000)
+    if exp <= now:
+        raise ValueError("Account model ticket expired")
+    billing = {"issuer_id": ticket["issuer_id"], "account_id": ticket["account_id"], "ticket_id": ticket["id"]}
+    payload = {"uid": ticket["actor_ref"], "exp": exp, "entry_key": entry_key, "billing": billing}
+    signed = "v3." + _b64url(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    return signed + "." + _hmac_hex(client_token, signed)
 
 
 def authz_probe_response(secret: str, method: str, path_with_query: str, body: str, timestamp: Any, signature: str,

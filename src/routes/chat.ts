@@ -15,6 +15,9 @@ import type { RuntimeActor, RuntimeContext, RuntimeSource } from '../core/editio
 import type { RuntimeStateStore } from '../core/state/state-contracts';
 import type { ConfigStoreContract } from '../infrastructure/config/configstore';
 import { CHAT_STREAM_PROTOCOL, type JobStreamBroker } from '../core/runtime/job-stream';
+import { authenticateChatBilling, billedJobBelongsTo, chatBillingJobError, chatBillingScope, digest, type BilledVisitor } from './chat-billing';
+import { UsageError } from '../modules/usage/errors';
+import { canonicalJson } from '../modules/usage/provider';
 import type { TargetRegistry } from '../core/targets/registry';
 import {
   BailingFormValidationError,
@@ -134,6 +137,15 @@ export function normalizePresentationCapabilities(value: unknown): { renderers: 
   return normalized.length ? { renderers: normalized } : undefined;
 }
 
+async function readBillingVisitor(config: ConfigStoreContract, entry: ChatEntry, ticket: string, res: ServerResponse) {
+  try { return await authenticateChatBilling(config, entry, ticket); }
+  catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    send(res, error.status, { error: error.code, code: error.code, reply: error.message, done: true });
+    return null;
+  }
+}
+
 function chatJobReply(job: Job): string {
   const result = (job.result ?? {}) as Record<string, unknown>;
   if (typeof result['text'] === 'string' && result['text']) return result['text'];
@@ -202,7 +214,7 @@ function chatShape(job: Job, visitorId: string): Record<string, unknown> {
     };
   }
   if (job.status === 'error' || job.status === 'rejected') {
-    return { done: true, error: true, job_id: job.job_id, visitor_id: visitorId, reply: '抱歉，本次处理失败，请稍后再试。' };
+    return { done: true, error: true, job_id: job.job_id, visitor_id: visitorId, reply: '抱歉，本次处理失败，请稍后再试。', ...(job.metadata?.chat_billing ? chatBillingJobError(job.error) : {}) };
   }
   return { done: false, job_id: job.job_id, visitor_id: visitorId };
 }
@@ -240,7 +252,12 @@ export async function handleChatFor(deps: ChatApiDeps, req: IncomingMessage, res
   // 无票=匿名照常（混合模式：登录用户带票、游客不带）；票坏/过期=明确 401（静默降级会掩盖业务侧集成 bug）。
   let visitorUid = '';
   const ticket = String(body['ticket'] ?? '');
-  if (ticket) {
+  let billed: BilledVisitor | null = null;
+  if (entry.billing) {
+    billed = await readBillingVisitor(cfgStore, entry, ticket, res);
+    if (!billed) return;
+    visitorUid = billed.uid;
+  } else if (ticket) {
     if (!entry.ticket_client) { send(res, 401, { error: '该入口未启用身份票据' }); return; }
     const tc = await cfgStore.clients.get(entry.ticket_client);
     if (!tc || !tc.enabled) { send(res, 503, { done: true, error: true, reply: '该入口尚未就绪（票据签发方不可用），请联系站点管理员。' }); return; }
@@ -256,6 +273,9 @@ export async function handleChatFor(deps: ChatApiDeps, req: IncomingMessage, res
   if (!route || !route.enabled || !targetDef || targetDef.enabled === false) {
     send(res, 503, { done: true, error: true, reply: '该入口尚未就绪（路由或目标未配置），请联系站点管理员。' }); return;
   }
+  if (billed && (route.target !== 'llm' || targetDef.kind !== 'inhub')) {
+    send(res, 409, { error: 'CHAT_BILLING_TARGET_UNSUPPORTED', reply: '此入口的路由未配置为内置套餐聊天模型。' }); return;
+  }
   const projectPath = route.project ? await deps.resolveProjectPathFor(cfgStore, route.project) : null;
   if (targetDef.needs_project && !projectPath) {
     send(res, 503, { done: true, error: true, reply: '该入口尚未就绪（项目未登记），请联系站点管理员。' }); return;
@@ -266,12 +286,25 @@ export async function handleChatFor(deps: ChatApiDeps, req: IncomingMessage, res
   // 可选 thread_id：同一身份下按它切分平行线程（业务多会话 UI 映射）——开新会话=换 thread_id，继续当前会话=复用。
   // 它只是已验身份内部的分区键，不跨权限边界；清洗限长防滥用。会话与对话总账同键切分，连续性一致。
   const thread = String(body['thread_id'] ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  const scopeKey = billed ? chatBillingScope(entry.entry_key, billed, thread) : chatScopeKey(entry.entry_key, visitor, visitorUid, thread);
+  const requestKey = body.request_key;
+  if (billed && (typeof requestKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(requestKey))) {
+    send(res, 400, { error: 'CHAT_REQUEST_KEY_REQUIRED', reply: '套餐聊天需要有效的 request_key。' }); return;
+  }
+  // Include all semantic inputs, excluding renewed credentials and ephemeral browser identifiers.
+  const fingerprint = billed ? digest(canonicalJson([rawMessage, thread, interaction ?? null, body.context ?? null, body.client_capabilities ?? null])) : '';
+  const paidRequestId = billed ? 'chat_paid_' + digest([chatBillingScope(entry.entry_key, billed, ''), requestKey]) : '';
+  const sendPaid = (existing: Job, deduped: boolean) => {
+    if (!billed || !billedJobBelongsTo(existing, billed) || existing.metadata.chat_input_hash !== fingerprint)
+      send(res, 409, { error: 'USAGE_IDEMPOTENCY_CONFLICT', reply: '原请求编号已用于其他内容。' });
+    else send(res, 200, { ...chatShape(existing, visitor), ...(deduped ? { deduped: true } : {}) });
+  };
   let interactionMeta: BailingFormHistoryInteraction | undefined;
   let interactionRequestId = '';
   if (interaction) {
     const sourceJob = await store.getJob(interaction.source_job_id);
     // 来源不存在/跨入口/跨身份/跨线程一律按 not found 收口，避免公开面成为任务探针。
-    if (!sourceJob || !sourceJobBelongsToChat(sourceJob, entry.entry_key, visitor, visitorUid, thread)) {
+    if (!sourceJob || (billed ? !billedJobBelongsTo(sourceJob, billed) : !!sourceJob.metadata?.chat_billing) || !sourceJobBelongsToChat(sourceJob, entry.entry_key, visitor, visitorUid, thread)) {
       send(res, 404, { error: 'not found' }); return;
     }
     if (sourceJob.status !== 'done') { send(res, 409, { error: '来源回答尚未完成，暂不能提交表单' }); return; }
@@ -294,8 +327,12 @@ export async function handleChatFor(deps: ChatApiDeps, req: IncomingMessage, res
       action: interaction.action,
     };
     interactionRequestId = chatInteractionRequestId(entry.entry_key, visitor, visitorUid, thread, interaction);
-    const existing = await store.findByRequestId(interactionRequestId);
+    if (billed && requestKey !== interaction.submission_id) {
+      send(res, 400, { error: 'CHAT_REQUEST_KEY_INVALID', reply: '表单重试须沿用原 submission_id 作为 request_key。' }); return;
+    }
+    const existing = await store.findByRequestId(paidRequestId || interactionRequestId);
     if (existing) {
+      if (billed) { sendPaid(existing, true); return; }
       if (!interactionMetadataMatches(existing, entry.entry_key, visitor, visitorUid, thread, interactionMeta)) {
         send(res, 409, { error: 'submission_id 冲突，请重新提交' }); return;
       }
@@ -303,7 +340,10 @@ export async function handleChatFor(deps: ChatApiDeps, req: IncomingMessage, res
       return;
     }
   }
-  const scopeKey = chatScopeKey(entry.entry_key, visitor, visitorUid, thread);
+  if (paidRequestId && !interaction) {
+    const previous = await store.findByRequestId(paidRequestId);
+    if (previous) { sendPaid(previous, true); return; }
+  }
   const sess = await cfgStore.conversations.sessionForScope(route.route_key, scopeKey);
   // 页面上下文（寻址）：组件抓的 url/title(+可选 page_key) → 按本入口登记表模式匹配 → 解析出页面说明。
   // 落 metadata.page_context（控制台任务详情可见，精准定位"用户从哪个页面来"）；launchJob 据此注入【当前页面】给 AI。
@@ -321,18 +361,22 @@ export async function handleChatFor(deps: ChatApiDeps, req: IncomingMessage, res
   let job: Job;
   try {
     job = await engine.launchJob({
-      requestId: interactionRequestId || `chat_${randomUUID()}`, fullInput: message,
+      ...(billed ? { chatBilling: { actor: billed.actor, service_id: billed.service_id } } : {}),
+      requestId: paidRequestId || interactionRequestId || `chat_${randomUUID()}`, fullInput: message,
       route, routeKey: route.route_key,
       target: route.target, project: route.project ?? null, projectPath,
       profileName: route.profile, permission: route.permission, source: `chat:${entry.entry_key}`,
       // 服务端构造：visitor_uid 只可能来自验签通过的票据，组件/访客无法伪造（鉴权总纲）
-      metadata: { chat_entry: entry.entry_key, visitor_id: visitor, no_delivery: true, ...(visitorUid ? { visitor_uid: visitorUid } : {}), ...(thread ? { thread_id: thread } : {}), ...(pageContext ? { page_context: pageContext } : {}), ...(presentationCapabilities ? { presentation_capabilities: presentationCapabilities } : {}), ...(interactionMeta ? { interaction: interactionMeta } : {}) },
+      metadata: { chat_entry: entry.entry_key, visitor_id: visitor, no_delivery: true, ...(billed ? { chat_input_hash: fingerprint } : {}), ...(visitorUid ? { visitor_uid: visitorUid } : {}), ...(thread ? { thread_id: thread } : {}), ...(pageContext ? { page_context: pageContext } : {}), ...(presentationCapabilities ? { presentation_capabilities: presentationCapabilities } : {}), ...(interactionMeta ? { interaction: interactionMeta } : {}) },
       session: { sessionId: sess.sessionId, isContinue: sess.isContinue },
       threadScope: scopeKey, principalId: (visitorUid ? `uid:${visitorUid}` : `visitor:${visitor}`).slice(0, 64), channel: `chat:${entry.entry_key}`,
     });
   } catch (error) {
     // 并发双击可能同时通过前置查询；唯一 request_id 由状态库裁决，失败方回查并复用赢家。
-    if (interactionRequestId && interactionMeta) {
+    if (paidRequestId) {
+      const raced = await store.findByRequestId(paidRequestId);
+      if (raced) { sendPaid(raced, true); return; }
+    } else if (interactionRequestId && interactionMeta) {
       const raced = await store.findByRequestId(interactionRequestId).catch(() => null);
       if (raced && interactionMetadataMatches(raced, entry.entry_key, visitor, visitorUid, thread, interactionMeta)) {
         send(res, 200, { ...chatShape(raced, visitor), deduped: true });
@@ -341,6 +385,8 @@ export async function handleChatFor(deps: ChatApiDeps, req: IncomingMessage, res
     }
     throw error;
   }
+
+  if (paidRequestId) { sendPaid(job, false); return; }
 
   // 聊天主链路：创建任务后立即返回 job_id，回答统一由 SSE 事件流输出。
   send(res, 200, chatShape(job, visitor));
@@ -365,7 +411,7 @@ export async function handleChatEventsFor(deps: ChatApiDeps, req: IncomingMessag
   if (deps.isPaused()) { send(res, 503, { done: true, error: true, reply: '服务暂停中，请稍后再试。' }); return; }
 
   const first = await store.getJob(jobId);
-  if (!first || (first.metadata ?? {})['chat_entry'] !== entryKey) { send(res, 404, { error: 'not found' }); return; }
+  if (entry.billing || !first || first.metadata?.chat_billing || (first.metadata ?? {})['chat_entry'] !== entryKey) { send(res, 404, { error: 'not found' }); return; }
 
   // ctx 目前用于保证扩展发行版在同一上下文下取 store；保留变量避免未来事件需要 engine/context 时重新改签名。
   void ctx;
@@ -430,6 +476,24 @@ export async function handleChatEventsFor(deps: ChatApiDeps, req: IncomingMessag
   }
 }
 
+/** Poll with a refreshed ticket for the same employee and account. No token in the URL. */
+export async function handleChatResultFor(deps: ChatApiDeps, req: IncomingMessage, res: ServerResponse, entryKey: string, jobId: string) {
+  const { state, config } = await chatRuntime(deps, 'chat_result:' + entryKey);
+  const entry = await config?.chatEntries.get(entryKey);
+  if (!config || !entry?.enabled || !entry.billing || !chatOriginAllowed(entry, req)) {
+    send(res, 404, { error: 'not found' }); return;
+  }
+  const body = await readBody(req);
+  const billed = await readBillingVisitor(config, entry, String(body.ticket ?? ''), res);
+  if (!billed) return;
+  const job = await state.getJob(jobId);
+  if (!job || job.source !== 'chat:' + entryKey || job.metadata.chat_entry !== entryKey || !billedJobBelongsTo(job, billed)) {
+    send(res, 404, { error: 'not found' }); return;
+  }
+  res.setHeader('cache-control', 'no-store');
+  send(res, 200, chatShape(job, String(job.metadata.visitor_id ?? '')));
+}
+
 /** 聊天入口/总账的线索 scope 键：handleChat 与拉历史共用同一公式，杜绝两处漂移导致拉到错的（空）线索。 */
 function chatScopeKey(entryKey: string, visitor: string, visitorUid: string, thread: string): string {
   return ((visitorUid ? `chat:${entryKey}:uid:${visitorUid}` : `chat:${entryKey}:${visitor}`) + (thread ? `:t:${thread}` : '')).slice(0, 191);
@@ -447,11 +511,19 @@ export async function handleChatThreadFor(deps: ChatApiDeps, req: IncomingMessag
   if (!entry || !entry.enabled) { send(res, 404, { error: '聊天入口不存在或已停用' }); return; }
   if (!chatOriginAllowed(entry, req)) { send(res, 403, { error: '该站点未被允许嵌入此聊天入口' }); return; }
 
-  const visitor = String(url.searchParams.get('visitor_id') ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-  const thread = String(url.searchParams.get('thread_id') ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  const secureHistory = req.method === 'POST';
+  if (Boolean(entry.billing) !== secureHistory) { send(res, 403, { error: 'CHAT_HISTORY_CHANNEL_MISMATCH' }); return; }
+  const params = secureHistory ? await readBody(req) : Object.fromEntries(url.searchParams);
+  const visitor = String(params.visitor_id ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const thread = String(params.thread_id ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
   let visitorUid = '';
-  const ticket = String(url.searchParams.get('ticket') ?? '');
-  if (ticket) {
+  const ticket = String(params.ticket ?? '');
+  let billed: BilledVisitor | null = null;
+  if (entry.billing) {
+    billed = await readBillingVisitor(cfgStore, entry, ticket, res);
+    if (!billed) return;
+    visitorUid = billed.uid;
+  } else if (ticket) {
     if (!entry.ticket_client) { send(res, 401, { error: '该入口未启用身份票据' }); return; }
     const tc = await cfgStore.clients.get(entry.ticket_client);
     if (!tc || !tc.enabled) { send(res, 200, { visitor_id: visitor, messages: [] }); return; } // 签发方暂不可用：当无历史，不阻断
@@ -461,7 +533,7 @@ export async function handleChatThreadFor(deps: ChatApiDeps, req: IncomingMessag
   }
   if (!visitorUid && visitor.length < 8) { send(res, 200, { visitor_id: visitor, messages: [] }); return; } // 无可定位身份：空历史
 
-  const scopeKey = chatScopeKey(entry.entry_key, visitor, visitorUid, thread);
+  const scopeKey = billed ? chatBillingScope(entry.entry_key, billed, thread) : chatScopeKey(entry.entry_key, visitor, visitorUid, thread);
   const threadId = await cfgStore.conversations.findThread(entry.route_key, scopeKey);
   if (!threadId) { send(res, 200, { visitor_id: visitor, messages: [] }); return; }
   const rows = await cfgStore.conversations.threadMessages(threadId, 50);
@@ -491,6 +563,7 @@ export async function handleChatUploadFor(deps: ChatApiDeps, req: IncomingMessag
   if (!cfgStore) { send(res, 400, { error: '聊天入口需要 mysql 后端' }); return; }
   const entry = await cfgStore.chatEntries.get(entryKey);
   if (!entry || !entry.enabled) { send(res, 404, { error: '聊天入口不存在或已停用' }); return; }
+  if (entry.billing) { send(res, 403, { error: 'CHAT_BILLING_FEATURE_UNAVAILABLE' }); return; }
   if (!chatOriginAllowed(entry, req)) { send(res, 403, { error: '该站点未被允许嵌入此聊天入口' }); return; }
   if (deps.isPaused()) { send(res, 503, { error: '服务暂停中，请稍后再试。' }); return; }
   if (await chatRateLimited(cfgStore, entry, ipOf(req))) { send(res, 429, { error: '操作太频繁，请稍后再试' }); return; }
@@ -534,6 +607,7 @@ export async function handleChatRateFor(deps: ChatApiDeps, req: IncomingMessage,
   if (!cfgStore) { send(res, 400, { error: '聊天入口需要 mysql 后端' }); return; }
   const entry = await cfgStore.chatEntries.get(entryKey);
   if (!entry || !entry.enabled) { send(res, 404, { error: '聊天入口不存在或已停用' }); return; }
+  if (entry.billing) { send(res, 403, { error: 'CHAT_BILLING_FEATURE_UNAVAILABLE' }); return; }
   if (!chatOriginAllowed(entry, req)) { send(res, 403, { error: '该站点未被允许嵌入此聊天入口' }); return; }
   if (await chatRateLimited(cfgStore, entry, ipOf(req))) { send(res, 429, { error: '操作太频繁，请稍后再试' }); return; }
   const body = (await readBody(req).catch(() => ({} as Record<string, unknown>)));
@@ -544,7 +618,7 @@ export async function handleChatRateFor(deps: ChatApiDeps, req: IncomingMessage,
   const visitor = String(body['visitor_id'] ?? '');
   const job = await store.getJob(jobId);
   // 归属双校验：本入口发起的 + 本访客问的（别人答案不能替评）
-  if (!job || (job.metadata ?? {})['chat_entry'] !== entryKey || !visitor || (job.metadata ?? {})['visitor_id'] !== visitor) {
+  if (!job || job.metadata?.chat_billing || (job.metadata ?? {})['chat_entry'] !== entryKey || !visitor || (job.metadata ?? {})['visitor_id'] !== visitor) {
     send(res, 404, { error: 'not found' }); return;
   }
   await cfgStore.chatEntries.upsertJobRating({
@@ -578,11 +652,12 @@ export async function handleChatConfigFor(deps: ChatApiDeps, req: IncomingMessag
   if (!chatOriginAllowed(entry, req)) { send(res, 403, { error: '该站点未被允许嵌入此聊天入口' }); return; }
   if (!entry.enabled) { send(res, 200, { enabled: false }); return; }
   // 附件上传开关：默认使用内置本地媒体存储；配置外部对象存储只是生产增强，不再是功能硬前置。
-  const upload = true;
+  const upload = !entry.billing;
   // 外观：服务端套默认值后扁平下发，组件直接用（缺省也保留组件内置兜底）
   const ap = entry.appearance ?? {};
   send(res, 200, {
     enabled: true,
+    ...(entry.billing ? { billing: { mode: entry.billing.mode, ticket_version: entry.billing.mode === 'account_plan' ? 3 : 2 } } : {}),
     title: entry.title || entry.name, greeting: entry.greeting ?? '', color: entry.color || '#7a5b3a', brand: deps.cfg.brand.name, upload,
     default_open: ap.default_open === true,
     width: ap.width ?? 400, height: ap.height ?? 600,

@@ -143,8 +143,7 @@ class FakeDemoDatabase {
       return result();
     }
     if (normalized.startsWith('INSERT INTO bz_chat_entries ')) {
-      const columns = ['entry_key', 'name', 'route_key', 'enabled', 'allowed_origins', 'rate_limit_per_min', 'ticket_client', 'bucket',
-        'title', 'greeting', 'color', 'appearance', 'description', 'created_at', 'updated_at'];
+      const columns = /^INSERT INTO bz_chat_entries \(([^)]+)\) VALUES/.exec(normalized)![1]!.split(',').map(name => name.trim());
       this.put(this.chatEntries, String(params[0]), Object.fromEntries(columns.map((column, index) => [column, params[index]])), normalized);
       return result();
     }

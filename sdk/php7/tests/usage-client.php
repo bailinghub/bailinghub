@@ -41,6 +41,41 @@ try { $renewalClient->grantBillingPlan('account-1', $renewal); throw new Runtime
 check(count($renewalBodies) === 1);
 $renewed = $renewalClient->grantBillingPlan('account-1', $renewal);
 check($renewed['revision'] === 3); check(json_decode($renewalBodies[0], true) === $renewal); check($renewalBodies[0] === $renewalBodies[1]);
+$resetInput = array('request_key' => 'reset-1', 'expected_revision' => 3);
+$resetCalls = array();
+$resetReceipt = array('id' => 'grant-2', 'revision' => 4, 'expiresAt' => 123456789,
+    'reset' => array('previousGrantId' => 'grant-1', 'actor' => 'issuer:example', 'at' => 123450000));
+$resetClient = new UsageClient('https://hub.example.com', $token, 15, function ($method, $url, $headers, $body) use (&$resetCalls, $resetReceipt) {
+    $resetCalls[] = array($method, parse_url($url, PHP_URL_PATH), $body);
+    if (count($resetCalls) === 1) throw new RuntimeException('private lost acknowledgement');
+    return array('status' => 200, 'body' => json_encode($resetReceipt));
+});
+try { $resetClient->resetBillingAllowance('../account', $resetInput); throw new RuntimeException('Invalid account must reject'); } catch (InvalidArgumentException $expected) {}
+try { $resetClient->resetBillingAllowance('account-1', $resetInput); throw new RuntimeException('Lost acknowledgement must reject'); } catch (UsageClientException $error) {
+    check($error->outcome === 'unknown'); check($error->requestKey === 'reset-1'); check(strpos($error->getMessage(), 'private') === false);
+}
+check(count($resetCalls) === 1);
+check($resetClient->resetBillingAllowance('account-1', $resetInput) === $resetReceipt);
+check($resetCalls[0][0] === 'POST' && $resetCalls[0][1] === '/usage/v1/external/billing/accounts/account-1/reset');
+check(json_decode($resetCalls[0][2], true) === $resetInput && $resetCalls[0] === $resetCalls[1]);
+foreach (array(
+    array(409, '{"code":"USAGE_SOURCE_CONFLICT"}', 'USAGE_SOURCE_CONFLICT', 'rejected'),
+    array(409, '{"code":"USAGE_REVISION_CONFLICT"}', 'USAGE_REVISION_CONFLICT', 'rejected'),
+    array(403, '{"code":"USAGE_FORBIDDEN"}', 'USAGE_FORBIDDEN', 'rejected'),
+    array(404, '', 'USAGE_UNSUPPORTED', 'rejected'),
+    array(500, '{"code":"USAGE_UNAVAILABLE"}', 'USAGE_UNAVAILABLE', 'unknown'),
+    array(200, 'null', 'USAGE_RESPONSE_INVALID', 'unknown')
+) as $case) {
+    $attempts = 0;
+    $resetRejected = new UsageClient('https://hub.example.com', $token, 15, function ($method, $url) use (&$attempts, $case) {
+        $attempts++; check($method === 'POST' && substr($url, -6) === '/reset');
+        return array('status' => $case[0], 'body' => $case[1]);
+    });
+    try { $resetRejected->resetBillingAllowance('account-1', $resetInput); throw new RuntimeException('Reset response must reject'); } catch (UsageClientException $error) {
+        check($error->usageCode === $case[2] && $error->outcome === $case[3] && $error->requestKey === 'reset-1');
+    }
+    check($attempts === 1);
+}
 $conflict = new UsageClient('https://hub.example.com', $token, 15, function () {
     return array('status' => 409, 'body' => '{"code":"USAGE_REVISION_CONFLICT","message":"private details","feedback":{"code":"USAGE_REVISION_CONFLICT","next_action":"refresh","token":"secret"}}');
 });

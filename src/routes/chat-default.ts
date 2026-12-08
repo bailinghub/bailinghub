@@ -12,6 +12,7 @@ import {
   handleChatFor,
   handleChatRateFor,
   handleChatEventsFor,
+  handleChatResultFor,
   handleChatThreadFor,
   handleChatUploadFor,
   serveChatDemoFor,
@@ -34,6 +35,10 @@ export function defaultChatApiDeps(): ChatApiDeps {
 
 export async function handleChat(req: IncomingMessage, res: ServerResponse, entryKey: string): Promise<void> {
   return handleChatFor(defaultChatApiDeps(), req, res, entryKey);
+}
+
+export function handleChatResult(req: IncomingMessage, res: ServerResponse, entryKey: string, jobId: string) {
+  return handleChatResultFor(defaultChatApiDeps(), req, res, entryKey, jobId);
 }
 
 export async function handleChatEvents(req: IncomingMessage, res: ServerResponse, entryKey: string, jobId: string, url: URL): Promise<void> {

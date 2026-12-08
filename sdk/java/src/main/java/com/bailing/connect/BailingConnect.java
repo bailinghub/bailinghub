@@ -39,6 +39,58 @@ public final class BailingConnect {
         return "v1." + payload + "." + hmacHex(clientToken, payload);
     }
 
+    public static String signBillingTicket(String clientToken, String uid, String entryKey, Map<String, ?> session) {
+        return signBillingTicket(clientToken, uid, entryKey, session, null);
+    }
+
+    /** Signs the session returned by a server-side usage exchange. expiresAt uses Unix milliseconds. */
+    public static String signBillingTicket(String clientToken, String uid, String entryKey, Map<String, ?> session, String organizationId) {
+        if (clientToken == null || clientToken.isBlank() || uid == null || uid.isBlank()
+                || uid.getBytes(StandardCharsets.UTF_8).length > 64 || entryKey == null || !entryKey.matches("pub_[A-Za-z0-9_-]{8,64}")) {
+            throw new IllegalArgumentException("Invalid ticket secret, uid or entryKey");
+        }
+        if (session == null) throw new IllegalArgumentException("A complete usage session is required");
+        for (String key : List.of("issuerId", "userId", "sessionId", "accountId")) {
+            Object value = session.get(key);
+            if (!(value instanceof String) || ((String) value).isBlank()) throw new IllegalArgumentException("Missing " + key);
+        }
+        Object expiry = session.get("expiresAt");
+        if (!(expiry instanceof Long || expiry instanceof Integer)) throw new IllegalArgumentException("expiresAt must be Unix milliseconds");
+        long now = Instant.now().getEpochSecond();
+        long exp = Math.min(now + 300, ((Number) expiry).longValue() / 1000);
+        if (exp <= now) throw new IllegalArgumentException("Usage session expired");
+        if (organizationId != null && (organizationId.isEmpty() || organizationId.codePointCount(0, organizationId.length()) > 128
+                || organizationId.codePoints().anyMatch(c -> c < 32 || c == 127 || (c >= 0xd800 && c <= 0xdfff)))) throw new IllegalArgumentException("organizationId must be a nonempty string");
+        Map<String, Object> billing = mapOf("issuer_id", session.get("issuerId"), "user_id", session.get("userId"), "session_id", session.get("sessionId"));
+        if (organizationId == null) billing.put("account_id", session.get("accountId"));
+        else billing.put("organization_id", organizationId);
+        String signed = "v2." + base64Url(toJson(mapOf("uid", uid, "exp", exp, "entry_key", entryKey, "billing", billing)));
+        return signed + "." + hmacHex(clientToken, signed);
+    }
+
+    /** Binds the host's visitor and payer to an entry using a server-issued account model ticket. */
+    public static String signAccountTicket(String clientToken, String entryKey, Map<String, ?> ticket) {
+        if (clientToken == null || clientToken.isBlank() || entryKey == null || !entryKey.matches("pub_[A-Za-z0-9_-]{8,64}")
+                || ticket == null || !"ticket".equals(ticket.get("kind")) || !"active".equals(ticket.get("state"))) {
+            throw new IllegalArgumentException("Invalid account model ticket or entry");
+        }
+        for (String key : List.of("id", "issuer_id", "account_id", "actor_ref")) {
+            Object value = ticket.get(key);
+            if (!(value instanceof String) || ((String) value).isBlank()) throw new IllegalArgumentException("Missing " + key);
+        }
+        String uid = (String) ticket.get("actor_ref");
+        Object expiry = ticket.get("expires_at");
+        if (uid.getBytes(StandardCharsets.UTF_8).length > 64 || !(expiry instanceof Long || expiry instanceof Integer)) {
+            throw new IllegalArgumentException("Invalid account model ticket fields");
+        }
+        long now = Instant.now().getEpochSecond();
+        long exp = Math.min(now + 300, ((Number) expiry).longValue() / 1000);
+        if (exp <= now) throw new IllegalArgumentException("Account model ticket expired");
+        Map<String, Object> billing = mapOf("issuer_id", ticket.get("issuer_id"), "account_id", ticket.get("account_id"), "ticket_id", ticket.get("id"));
+        String signed = "v3." + base64Url(toJson(mapOf("uid", uid, "exp", exp, "entry_key", entryKey, "billing", billing)));
+        return signed + "." + hmacHex(clientToken, signed);
+    }
+
     public static String signToolCall(String secret, long ts, String method, String pathWithQuery, String body, String onBehalfOf, String jobId) {
         String msg = ts + "." + method.toUpperCase() + "." + pathWithQuery + "." + sha256Hex(body == null ? "" : body) + "." + safe(onBehalfOf) + "." + safe(jobId);
         return "sha256=" + hmacHex(secret, msg);
