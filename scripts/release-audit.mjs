@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 
 import { findPublicContentDenylistMatches, loadPrivateExactTextDenylist } from './public-content-denylist.mjs';
+import { hasDestructiveSchemaChange } from './migration-release-policy.mjs';
 
 const findings = [];
 const privateExactTextDenylist = loadPrivateExactTextDenylist();
@@ -267,13 +268,7 @@ function assertSqlMigrations() {
     if (seen.has(num)) findings.push(`sql: duplicate migration number ${num}`);
     seen.add(num);
     const text = readText(file);
-    const destructive = [
-      /\bDROP\s+(?:COLUMN|TABLE)\b/i,
-      /\bRENAME\s+(?:TABLE|COLUMN)\b/i,
-      /\bALTER\s+TABLE\b[\s\S]*?\bMODIFY\b/i,
-      /\bTRUNCATE\b/i,
-    ];
-    if (destructive.some((re) => re.test(text))) {
+    if (hasDestructiveSchemaChange(file, text)) {
       findings.push(`${file}: destructive schema statement is not allowed in the open-source baseline`);
     }
     if (/v\d+\s*签名|v\d+\s*验签/.test(text)) {
