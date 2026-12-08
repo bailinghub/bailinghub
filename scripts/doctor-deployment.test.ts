@@ -134,6 +134,7 @@ test('the existing public HTTP implementation works with this doctor; default mo
     serveConsole: unexpected, serveChatDemo: unexpected,
     handleChat: async () => unexpected(), handleChatConfig: async () => unexpected(),
     handleChatEvents: async () => unexpected(), handleChatThread: async () => unexpected(),
+    handleChatResult: unexpected,
     handleChatUpload: async () => unexpected(), handleChatRate: async () => unexpected(),
   };
   const server = await httpFixture(t, (req, res) => {

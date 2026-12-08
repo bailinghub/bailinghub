@@ -34,7 +34,10 @@ test('Model HTTP: 300 steps without fee turns; no provider counting; one actual 
     }
     assert.equal(h.state.calls, 300); assert.equal(h.state.counts, 0);
     const [tables] = await h.pool.query<any[]>("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()");
-    assert.equal(tables.length, 14); assert(!tables.some(row => /_(turns|entitlements|operations|ledger|plans)$/.test(row.TABLE_NAME ?? row.table_name) && !String(row.TABLE_NAME ?? row.table_name).includes('_billing_')));
+    const names = tables.map(row => String(row.TABLE_NAME ?? row.table_name));
+    for (const expected of ['bz_usage_billing_requests', 'bz_usage_billing_ledger', 'bz_usage_billing_heads', 'bz_usage_billing_periods'])
+      assert.ok(names.includes(expected), expected);
+    assert(!tables.some(row => /_(turns|entitlements|operations|ledger|plans)$/.test(row.TABLE_NAME ?? row.table_name) && !String(row.TABLE_NAME ?? row.table_name).includes('_billing_')));
     const summary = await h.request('/usage/v1/model/summary', h.user.token);
     assert.equal(summary.body.consumedUsd, 7500); assert.equal(summary.body.availableUsd, 992500);
     const legacy = await h.request('/usage/v1/turns', h.user.token, 'POST', { conversation_id: 'audit', service_id: h.service.id, request_key: randomUUID() });

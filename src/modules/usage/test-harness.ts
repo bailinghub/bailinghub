@@ -8,18 +8,19 @@ import { createPool } from 'mysql2/promise';
 import { send } from '../../app/http';
 import { handleAdminUsageApiFor } from '../../routes/admin-usage';
 import { UsageRepository } from './repository';
-import { getUsageIdentity } from './identity';
+import { getUsageIdentity, type UsageIssuerPermission } from './identity';
 import { handleUsageApiFor } from './http';
 import { handleModelGatewayApiFor } from './model-gateway';
 import { getBillingRepository } from './billing-repository';
 
-export async function createUsageTestHarness() {
+export async function createUsageTestHarness(options: { issuerPermissions?: UsageIssuerPermission[] } = {}) {
   const dbName = `usage_acceptance_${randomUUID().replaceAll('-', '')}`;
   const mysql = { host: '127.0.0.1', port: 16307, user: 'root', password: '', connectionLimit: 8, multipleStatements: true };
   const adminPool = createPool(mysql);
   await adminPool.query(`CREATE DATABASE \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`);
   const pool = createPool({ ...mysql, database: dbName });
-  for (const file of ['063_usage_model_billing.sql'])
+  for (const file of ['063_usage_model_billing.sql', '069_issuer_billing_policy.sql', '071_organization_service_sessions.sql', '072_organization_model_keys.sql',
+    '073_external_billing_accounts.sql', '074_external_account_credentials.sql', '075_account_operation_attribution.sql'])
     await pool.query(await readFile(new URL(`../../../sql/${file}`, import.meta.url), 'utf8'));
   const repository = new UsageRepository(() => pool);
   const identity = getUsageIdentity(repository);
@@ -65,7 +66,8 @@ export async function createUsageTestHarness() {
   const service = await repository.putService({ id: 'synthetic-text', label: 'Synthetic text', expectedRevision: 0,
     config: { pricing: {source:'openrouter',kind:'chat',modelId:'synthetic/model',endpointId:'synthetic'}, credential: 'synthetic', model: 'synthetic-model', providerScope: dbName, maxInputBytes: 16384,
       maxOutputTokens: 100, timeoutMs: 5000 } });
-  const issuer = await identity.createIssuer({ id: 'synthetic-product', label: 'Synthetic product', permissions: ['identity:exchange', 'identity:revoke', 'entitlements:write', 'allowance:grant', 'usage:read'], service_ids: [service.id] });
+  const issuer = await identity.createIssuer({ id: 'synthetic-product', label: 'Synthetic product',
+    permissions: options.issuerPermissions ?? ['identity:exchange', 'identity:revoke', 'entitlements:write', 'allowance:grant', 'usage:read'], service_ids: [service.id] });
   const cfg = { llmCredentials: { synthetic: { base_url: `http://127.0.0.1:${(provider.address() as AddressInfo).port}/v1`, api_key: 'REPLACE_ME' } } };
   let paused = false;
   const hub = createServer(async (req, res) => {
@@ -98,7 +100,7 @@ export async function createUsageTestHarness() {
     }
     return { token: exchange.body.credential as string, actor: exchange.body.session, accountId, subject, sourceId: subject };
   }
-  return { repository, identity, pool, state, service, tokens: getBillingRepository(repository), issuerToken: issuer.credential!, baseUrl, request, seedUser,
+  return { repository, identity, pool, state, service, cfg, tokens: getBillingRepository(repository), issuerToken: issuer.credential!, baseUrl, request, seedUser,
     setPaused(value: boolean) { paused = value; },
     async close() {
       state.release?.(); hub.close(); hub.closeAllConnections(); provider.close(); provider.closeAllConnections();

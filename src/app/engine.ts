@@ -3,6 +3,10 @@
 //
 // 本文件只暴露 createEngineRuntime(deps) 作为可装配运行时；OSS 默认包装函数在 engine-default.ts。
 // 自定义运行时应创建自己的 EngineRuntime，并按组织/资源 scope 注入 store、config、queue 与服务实例。
+import { llmAdapter } from '../adapters/targets/llm';
+import { createChatBillingModel, normalizeChatBilling, type ChatModelReceipt } from '../modules/usage/chat-model';
+import { UsageError } from '../modules/usage/errors';
+import { routeKnowledgeConfig } from '../core/config/route-config';
 import { randomUUID } from 'node:crypto';
 import { fireCallbackWithDeps, outboundRuntimeDepsFor, sendAlertWithDeps } from './outbound';
 import { runSerial } from '../core/platform/serial';
@@ -163,7 +167,23 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
    * 调用方负责自己的鉴权/限速/幂等/路由校验；本函数只做"从合法请求到在跑任务"。
    */
   async function launchJob(s: LaunchSpec): Promise<Job> {
+    // HTTP /run and other public callers may set metadata. Reserve the billing binding for chat ingress.
+    const suppliedMetadata = Object.hasOwn(s.metadata, 'chat_billing');
+    if (suppliedMetadata || s.chatBilling !== undefined) {
+      const metadata = { ...s.metadata };
+      delete metadata.chat_billing;
+      s = { ...s, metadata };
+      try {
+        if (!s.chatBilling || !s.source.startsWith('chat:') || s.channel !== s.source) throw new UsageError('USAGE_ACCOUNT_FORBIDDEN', 'Invalid billing origin.');
+        s.metadata.chat_billing = normalizeChatBilling(s.chatBilling);
+      } catch {
+        return rejectLaunchJob(s, { store: deps.stateStore, now: deps.now }, { reason: 'invalid_chat_billing', error: 'USAGE_ACCOUNT_FORBIDDEN' });
+      }
+    }
     await refreshEngineTargets();
+    if (s.chatBilling && (s.target !== 'llm' || isRemoteExecutorTargetForEngine(s.target) || targetRegistry.getAdapter(s.target) !== llmAdapter)) {
+      return rejectLaunchJob(s, { store: deps.stateStore, now: deps.now }, { reason: 'unsupported_chat_target', error: 'USAGE_UNSUPPORTED_INPUT' });
+    }
     const guard = deps.launchGuard ? await deps.launchGuard(s) : { ok: true };
     if (!guard.ok) {
       return await rejectLaunchJob(s, { store: deps.stateStore, now: deps.now }, {
@@ -256,7 +276,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
       memory: memCfg,
       memoryEnabled: !!(job.thread_id && (targetIsStatelessForEngine(job.target ?? '') || !session.isContinue)),
       memoryStore: deps.configStore?.conversations,
-      knowledgeService: deps.kbService,
+      knowledgeService: job.dispatch?.chat_billing_bound ? null : deps.kbService,
       audit: (event, detail) => deps.stateStore.appendAudit({ ts: deps.now(), job_id: job.job_id, request_id: job.request_id, event, detail }),
     });
     const dispatch = {
@@ -331,6 +351,26 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
         }
       }
 
+      const billed = job.dispatch?.chat_billing_bound === true;
+      let chatBilling;
+      const billingReceipts: ChatModelReceipt[] = [];
+      if (billed || Object.hasOwn(job.metadata ?? {}, 'chat_billing')) {
+        try {
+          if (!billed || !job.source.startsWith('chat:')) throw new UsageError('USAGE_ACCOUNT_FORBIDDEN', 'Invalid billing origin.');
+          if (job.target !== 'llm' || targetRegistry.getAdapter(job.target) !== llmAdapter || routeKnowledgeConfig(route?.knowledge)?.kb_ids?.length || resolveMemoryConfig(route?.memory ?? job.dispatch?.memory).summary_enabled) {
+            throw new UsageError('USAGE_UNSUPPORTED_INPUT', 'This route uses an unsupported model path.');
+          }
+          const binding = normalizeChatBilling(job.metadata?.chat_billing);
+          chatBilling = createChatBillingModel({ usage: deps.configStore?.usage ?? null, cfg: deps.cfg,
+            credentials: deps.configStore?.credentials, isPaused: deps.isPaused }, binding, job, receipt => {
+            billingReceipts.push(receipt);
+            void deps.stateStore.appendAudit({ ts: deps.now(), job_id: job.job_id, request_id: job.request_id, event: 'chat_model_operation', detail: { ...receipt } }).catch(() => {});
+          });
+        } catch (e) {
+          await finish(job, { status: 'error', error: e instanceof UsageError ? e.code : 'USAGE_ACCOUNT_FORBIDDEN' });
+          return;
+        }
+      }
       const adapter = job.target ? targetRegistry.getAdapter(job.target) : null;
       if (!adapter) { await finish(job, { status: 'error', error: `未实现的 target: ${job.target}` }); return; }
 
@@ -342,8 +382,9 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
         projectPath,
         cfg: deps.cfg,
         credentialStore: deps.configStore?.credentials,
+        chatBilling,
         targetTimeoutMs: targetTimeoutMsForEngine,
-        assembleToolRuntime: (toolJob, toolRoute) => assembleToolRuntimeFor(deps.configStore, deps.stateStore, deps.toolIndex, toolJob, toolRoute, deps.cfg, deps.now, deps.sleep, targetRegistry),
+        assembleToolRuntime: (toolJob, toolRoute) => assembleToolRuntimeFor(deps.configStore, deps.stateStore, billed ? null : deps.toolIndex, toolJob, toolRoute, deps.cfg, deps.now, deps.sleep, targetRegistry),
         resolveSendChannels: (toolsConfig) => resolveSendChannelsFor(deps.configStore, toolsConfig),
         makeSendToolDef: sendToolDef,
         runSendMessage: (sendJob, channels, args, audit) => runSendMessageFor(deps.configStore, sendJob, channels, args, audit, deps.channelSendFor),
@@ -353,6 +394,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
           : undefined,
       });
       let result = await adapter.run(ctx);
+      if (billed) result = { ...result, transient: false, output: { ...result.output, billing_operations: billingReceipts } };
       const uncertainty = ctx.tools?.executionUncertainty() ?? ctx.send?.executionUncertainty() ?? null;
       if (uncertainty) {
         result = applyToolExecutionBoundary(result, ctx.tools, ctx.send);
@@ -409,7 +451,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
         channelSendFor: deps.channelSendFor,
       }, deliveryJob),
       sendAlert: (key, text) => sendAlertWithDeps(outboundRuntime, key, text),
-      summarizeThread: summaryRuntime.maybeSummarizeThread,
+      summarizeThread: job.dispatch?.chat_billing_bound ? undefined : summaryRuntime.maybeSummarizeThread,
     });
     if (completed) deps.jobStream?.seal(job.job_id);
   }

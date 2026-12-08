@@ -39,7 +39,7 @@ export function normalizeModelRequest(value: unknown): UsageModelRequest {
     usageAssert(object(message), 'USAGE_INVALID_INPUT', 'Invalid message.', 400);
     onlyKeys(message, ['role', 'content', 'name', 'tool_call_id', 'tool_calls', 'reasoning_content']);
     usageAssert(['system', 'developer', 'user', 'assistant', 'tool'].includes(String(message.role)), 'USAGE_UNSUPPORTED_INPUT', 'Unsupported message role.', 400);
-    usageAssert(typeof message.content === 'string' || validContentParts(message.content) || (message.role === 'assistant' && message.content === null && Array.isArray(message.tool_calls)), 'USAGE_UNSUPPORTED_INPUT', 'Only text, image content parts and function-call messages are supported.', 400);
+    usageAssert(typeof message.content === 'string' || validContentParts(message.content) || (message.role === 'assistant' && message.content == null && Array.isArray(message.tool_calls) && message.tool_calls.length > 0), 'USAGE_UNSUPPORTED_INPUT', 'Only text, image content parts and function-call messages are supported.', 400);
     if (message.reasoning_content !== undefined) usageAssert(message.role === 'assistant' && typeof message.reasoning_content === 'string', 'USAGE_INVALID_INPUT', 'Invalid assistant reasoning content.', 400);
     if (message.name !== undefined) usageAssert(nonempty(message.name, 128), 'USAGE_INVALID_INPUT', 'Invalid message name.', 400);
     if (message.role === 'tool') usageAssert(nonempty(message.tool_call_id, 256), 'USAGE_INVALID_INPUT', 'A tool result requires its original call ID.', 400);
@@ -47,7 +47,8 @@ export function normalizeModelRequest(value: unknown): UsageModelRequest {
       usageAssert(message.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length <= 128, 'USAGE_INVALID_INPUT', 'Invalid function calls.', 400);
       for (const call of message.tool_calls) {
         usageAssert(object(call) && object(call.function), 'USAGE_INVALID_INPUT', 'Invalid function call.', 400);
-        onlyKeys(call, ['id', 'type', 'function']); onlyKeys(call.function, ['name', 'arguments']);
+        onlyKeys(call, ['id', 'type', 'function', 'index']); onlyKeys(call.function, ['name', 'arguments']);
+        if (call.index !== undefined) usageAssert(Number.isSafeInteger(call.index) && Number(call.index) >= 0, 'USAGE_INVALID_INPUT', 'Invalid tool call index.', 400);
         usageAssert(nonempty(call.id, 256) && call.type === 'function' && nonempty(call.function.name, 128) && typeof call.function.arguments === 'string', 'USAGE_INVALID_INPUT', 'Invalid function call.', 400);
       }
     }
@@ -57,7 +58,7 @@ export function normalizeModelRequest(value: unknown): UsageModelRequest {
     for (const tool of value.tools) {
       usageAssert(object(tool) && tool.type === 'function' && object(tool.function), 'USAGE_UNSUPPORTED_INPUT', 'Only function declarations are supported.', 400);
       onlyKeys(tool, ['type', 'function']); onlyKeys(tool.function, ['name', 'description', 'parameters', 'strict']);
-      usageAssert(nonempty(tool.function.name, 128) && object(tool.function.parameters), 'USAGE_INVALID_INPUT', 'A function requires its name and full schema.', 400);
+      usageAssert(nonempty(tool.function.name, 128) && (tool.function.parameters === undefined || object(tool.function.parameters)), 'USAGE_INVALID_INPUT', 'A function requires a name and an optional object schema.', 400);
       if (tool.function.description !== undefined) usageAssert(typeof tool.function.description === 'string', 'USAGE_INVALID_INPUT', 'Invalid function description.', 400);
       if (tool.function.strict !== undefined) usageAssert(typeof tool.function.strict === 'boolean', 'USAGE_INVALID_INPUT', 'Invalid strict flag.', 400);
     }
@@ -65,7 +66,7 @@ export function normalizeModelRequest(value: unknown): UsageModelRequest {
   if (value.tool_choice !== undefined) {
     const choice = value.tool_choice;
     const named = object(choice) && choice.type === 'function' && object(choice.function) && nonempty(choice.function.name, 128);
-    usageAssert(['auto', 'none', 'required'].includes(String(choice)) || named, 'USAGE_UNSUPPORTED_INPUT', 'Invalid tool choice.', 400);
+    usageAssert((typeof choice === 'string' && ['auto', 'none', 'required'].includes(choice)) || named, 'USAGE_UNSUPPORTED_INPUT', 'Invalid tool choice.', 400);
     if (named) { onlyKeys(choice as JsonObject, ['type', 'function']); onlyKeys((choice as JsonObject).function as JsonObject, ['name']); }
   }
   if (value.temperature !== undefined) usageAssert(typeof value.temperature === 'number' && Number.isFinite(value.temperature) && value.temperature >= 0 && value.temperature <= 2, 'USAGE_INVALID_INPUT', 'Temperature must be between zero and two.', 400);
@@ -101,6 +102,14 @@ export function canonicalJson(value: unknown): string {
   if (object(value)) return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
   return JSON.stringify(value);
 }
+
+/** Send completed calls in the standard request shape, even if the provider included stream indexes. */
+function providerMessage(message: JsonObject): JsonObject {
+  if (!Array.isArray(message.tool_calls)) return message;
+  const calls = message.tool_calls.map(({ id, type, function: fn }) => ({ id, type, function: fn }));
+  return { ...message, tool_calls: calls };
+}
+
 export function providerBody(request: UsageModelRequest, config: UsageServiceConfig, streaming = false): JsonObject {
   if (config.inputModalities && !config.inputModalities.includes('image')) usageAssert(
     !request.messages.some(message => Array.isArray(message.content) && message.content.some(part => object(part) && part.type === 'image_url')),
@@ -108,7 +117,7 @@ export function providerBody(request: UsageModelRequest, config: UsageServiceCon
   const options = request.provider_options ?? {};
   validateProviderOptions(options);
   const { parameter: outputKey, tokens: requested } = resolveOutputBudget(config, options);
-  const result: JsonObject = { ...options, model: config.model, messages: request.messages, stream: streaming, [outputKey]: requested,
+  const result: JsonObject = { ...options, model: config.model, messages: request.messages.map(providerMessage), stream: streaming, [outputKey]: requested,
     ...(streaming ? { stream_options: { include_usage: true } } : {}) };
   for (const name of ['tools', 'tool_choice', 'temperature'] as const) if (request[name] !== undefined) result[name] = request[name];
   const actual = Buffer.byteLength(JSON.stringify(result), 'utf8');

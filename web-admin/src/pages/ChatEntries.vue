@@ -46,6 +46,7 @@
             </div>
             <div class="tagline">
               <el-tag size="small" effect="plain" :type="row.ticket_client ? 'success' : 'info'">{{ row.ticket_client ? '支持业务身份票据：' + row.ticket_client : '仅匿名访问' }}</el-tag>
+              <el-tag v-if="row.billing" size="small" effect="plain">套餐计费</el-tag>
               <el-tag size="small" effect="plain" type="success">媒体上传:{{ row.bucket || '本地' }}</el-tag>
             </div>
           </div>
@@ -55,7 +56,7 @@
         <template #default="{ row }">
           <div class="protection-stack">
             <el-tooltip :content="row.enabled ? '聊天组件展示中' : '聊天组件已暂停'" placement="top">
-              <el-switch :model-value="!!row.enabled" :loading="entryToggleKey === row.entry_key" :disabled="!canWrite || Boolean(entryToggleKey)" @change="toggleEntry(row, Boolean($event))" />
+              <el-switch :model-value="!!row.enabled" :loading="entryToggleKey === row.entry_key" :disabled="!canEditEntry(row) || Boolean(entryToggleKey)" @change="toggleEntry(row, Boolean($event))" />
             </el-tooltip>
             <span class="muted">限速 {{ row.rate_limit_per_min }}/分/IP</span>
           </div>
@@ -65,8 +66,8 @@
         <template #default="{ row }">
           <div class="table-actions">
             <el-button link type="primary" @click="openEmbed(row)">嵌入代码</el-button>
-            <el-button link type="primary" @click="openDemo(row)">匿名预览</el-button>
-            <el-button v-if="canWrite" link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button v-if="!row.billing" link type="primary" @click="openDemo(row)">匿名预览</el-button>
+            <el-button v-if="canEditEntry(row)" link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-dropdown trigger="click" @command="(cmd) => handleEntryCommand(String(cmd), row)">
               <el-button link type="primary">更多</el-button>
               <template #dropdown>
@@ -76,7 +77,7 @@
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <el-popconfirm v-if="canWrite" title="删除该入口？已嵌入的页面组件会立即失效。" width="260" @confirm="del(row.entry_key)">
+            <el-popconfirm v-if="canEditEntry(row)" title="删除该入口？已嵌入的页面组件会立即失效。" width="260" @confirm="del(row.entry_key)">
               <template #reference><el-button link type="danger">删</el-button></template>
             </el-popconfirm>
           </div>
@@ -137,6 +138,40 @@
         </el-select>
       </el-form-item>
       <el-form-item label="按 IP 限速"><el-input-number v-model="form.rate_limit_per_min" :min="1" :max="600" /><span class="muted" style="margin-left: 8px">次/分钟</span></el-form-item>
+        </el-tab-pane>
+        <el-tab-pane v-if="canManageBilling" label="计费" name="billing">
+          <el-form-item>
+            <template #label>套餐计费 <HelpTip title="套餐计费">
+              <p>开启后，每次提问按业务后端签名的付款编号使用套餐。请在「基础接入」选择已启用的业务身份票据签发方，以及未绑定知识库、已关闭滚动摘要的内置 llm 路由。</p>
+            </HelpTip></template>
+            <el-switch v-model="form.billing_enabled" />
+          </el-form-item>
+          <template v-if="form.billing_enabled">
+            <el-alert v-if="originalBilling?.mode === 'usage_plan' && !form.billing_issuer" title="当前入口使用旧用量会话。选择新的可信用量来源并保存后，宿主需要改用账户短票。" type="info" :closable="false" />
+            <el-alert v-if="billingOptionsError" :title="billingOptionsError" type="warning" :closable="false">
+              <el-button link @click="loadBillingOptions">重新读取</el-button>
+            </el-alert>
+            <el-form-item label="可信用量来源">
+              <el-select v-model="form.billing_issuer" @change="form.billing_service = ''" filterable placeholder="选择可签发账户短票的来源" style="width:100%">
+                <el-option v-for="i in billingIssuers" :key="i.id" :label="optionLabel(i)" :value="i.id" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="计费模型服务">
+              <el-select v-model="form.billing_service" filterable placeholder="选择对话模型服务" style="width:100%">
+                <el-option v-for="i in selectedServices" :key="i.id" :label="optionLabel(i)" :value="i.id" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <template #label>付款账户 <HelpTip title="付款账户"><p>业务后端签发票据时指定付款编号和当前访客。共享同一套餐的访客各自保有独立会话。</p></HelpTip></template>
+              <el-select v-model="form.billing_binding_mode" style="width:100%">
+                <el-option value="session" label="跟随业务后端签名的账户编号" />
+                <el-option value="fixed" label="固定一个业务账户编号" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="form.billing_binding_mode === 'fixed'" label="固定业务编号">
+              <el-input v-model="form.billing_account" placeholder="输入该来源已开通的业务账户编号" />
+            </el-form-item>
+          </template>
         </el-tab-pane>
         <el-tab-pane label="外观" name="appearance">
       <el-form-item>
@@ -254,13 +289,13 @@
         <em>{{ embedRow.rate_limit_per_min }}/分/IP</em>
       </div>
       <div>
-        <span>访客身份 <HelpTip title="访客身份"><p>匿名访问无法使用需主体工具。业务后端签发票据，并通过 <code>data-ticket</code> 传给组件后，访客才携带业务身份。</p></HelpTip></span>
-        <b>{{ embedRow.ticket_client ? '支持业务身份票据' : '仅匿名访问' }}</b>
+        <span>访客身份 <HelpTip title="访客身份"><p><template v-if="embedRow.billing">业务后端按当前用户和使用账户签发短时套餐票据，组件在宿主提供的 getSession 回调中获取。</template><template v-else>匿名访问无法使用需主体工具。业务后端签发票据，并通过 <code>data-ticket</code> 传给组件后，访客才携带业务身份。</template></p></HelpTip></span>
+        <b>{{ embedRow.billing ? '需要套餐身份票据' : embedRow.ticket_client ? '支持业务身份票据' : '仅匿名访问' }}</b>
         <em>{{ embedRow.ticket_client || '未配置业务身份票据签发方' }}</em>
       </div>
     </div>
 
-    <el-tabs v-model="embedTab" class="code-tabs">
+    <el-tabs v-if="embedRow" v-model="embedTab" class="code-tabs">
       <el-tab-pane label="网页嵌入" name="script">
         <section class="snippet-card">
           <div class="snippet-head">
@@ -271,7 +306,7 @@
         </section>
       </el-tab-pane>
 
-      <el-tab-pane label="匿名预览链接" name="demo">
+      <el-tab-pane v-if="!embedRow.billing" label="匿名预览链接" name="demo">
         <section class="snippet-card">
           <div class="snippet-head">
             <div><b>在线匿名预览页</b> <HelpTip title="在线匿名预览页"><p>此页可以测试公开问答和无需主体的工具。</p></HelpTip></div>
@@ -281,7 +316,7 @@
         </section>
       </el-tab-pane>
 
-      <el-tab-pane label="接口直调" name="api">
+      <el-tab-pane v-if="!embedRow.billing" label="接口直调" name="api">
         <section class="snippet-card">
           <div class="snippet-head">
             <div><b>聊天接口示例</b> <HelpTip title="聊天接口示例"><p>自建 UI 可使用这些接口。查询结果使用 <code>/chat/&lt;入口&gt;/result/&lt;job_id&gt;</code>。</p></HelpTip></div>
@@ -291,7 +326,7 @@
         </section>
       </el-tab-pane>
 
-      <el-tab-pane v-if="embedRow?.ticket_client" label="业务身份票据" name="ticket">
+      <el-tab-pane v-if="embedRow?.ticket_client && !embedRow.billing" label="业务身份票据" name="ticket">
         <section class="snippet-card">
           <div class="snippet-head">
             <div><b>业务身份票据生成</b> <HelpTip title="业务身份票据生成"><p>在业务后端按已登录用户签发票据，接入方 Token 仅保存在服务端。访客 UID 将通过 <code>metadata.visitor_uid</code> 传给业务工具。</p></HelpTip></div>
@@ -386,7 +421,7 @@
 <script setup lang="ts">
 import ListLocationBar from '../components/ListLocationBar.vue';
 import { useListLocation } from '../use-list-location';
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { api } from '../request';
 import { openDoc } from '../docs';
@@ -398,6 +433,8 @@ import { useMe } from '../store';
 
 const me = useMe();
 const canWrite = computed(() => me.can('routes:write'));
+const canManageBilling = computed(() => canWrite.value && me.can('usage:issuers'));
+function canEditEntry(row: any): boolean { return canWrite.value && (!row.billing || canManageBilling.value); }
 const saveError = ref('');
 const list = ref<any[]>([]);
 const listLoading = ref(false), listError = ref('');
@@ -408,9 +445,33 @@ const buckets = ref<any[]>([]);
 const open = ref(false);
 const editing = ref(false);
 const saving = ref(false);
-const chatFormTab = ref<'basic' | 'appearance' | 'publish'>('basic');
+const chatFormTab = ref<'basic' | 'billing' | 'appearance' | 'publish'>('basic');
 const APPEARANCE_DEFAULTS = { title_align: 'center', width: 400, height: 600, position: 'right', offset_x: 24, offset_y: 24, avatar: '', launcher_icon: '', default_open: false, resizable: false, ai_notice: true, powered_by_visible: true, powered_by_text: '' };
-const form = reactive({ entry_key: '', name: '', route_key: '', origins_text: '', ticket_client: '', bucket: '', title: '', greeting: '', color: '#3fb950', ...APPEARANCE_DEFAULTS, rate_limit_per_min: 20, description: '', enabled: true });
+type UsageOption = { id: string; label: string; state: string };
+type BillingIssuer = UsageOption & { permissions: string[]; serviceIds: string[] };
+const billingIssuers = ref<BillingIssuer[]>([]);
+const billingServices = ref<UsageOption[]>([]);
+const billingOptionsError = ref('');
+const emptyBilling = () => ({ billing_enabled: false, billing_issuer: '', billing_service: '', billing_account: '', billing_binding_mode: 'session' });
+const optionLabel = (item: UsageOption) => item.label ? `${item.label}（${item.id}）` : item.id;
+const form = reactive({ entry_key: '', name: '', route_key: '', origins_text: '', ticket_client: '', bucket: '', title: '', greeting: '', color: '#3fb950', ...APPEARANCE_DEFAULTS, ...emptyBilling(), rate_limit_per_min: 20, description: '', enabled: true });
+const originalBilling = computed(() => editing.value ? list.value.find(row => row.entry_key === form.entry_key)?.billing : null);
+const selectedServices = computed(() => {
+  const issuer = billingIssuers.value.find(i => i.id === form.billing_issuer);
+  return billingServices.value.filter(s => issuer?.serviceIds.includes(s.id));
+});
+async function loadBillingOptions(): Promise<void> {
+  try {
+    const [issuers, services] = await Promise.all([
+      api<{ items: BillingIssuer[] }>('/admin/api/usage/issuers'),
+      api<{ items: (UsageOption & { config: { purpose?: string; pricing?: { kind: string } } })[] }>('/admin/api/usage/services'),
+    ]);
+    billingIssuers.value = issuers.items.filter(i => i.state === 'active' && i.permissions.includes('accounts:use'));
+    billingServices.value = services.items.filter(s => s.state === 'active' && s.config.purpose !== 'tool' && s.config.pricing?.kind === 'chat');
+    billingOptionsError.value = '';
+  } catch { billingOptionsError.value = '无法读取用量选项，请检查用量模块和读取权限。'; }
+}
+watch(() => open.value && chatFormTab.value === 'billing' && form.billing_enabled && canManageBilling.value, needed => { if (needed) void loadBillingOptions(); });
 const formGuard = useUnsavedForm({ active: () => open.value, saving: () => saving.value, snapshot: () => form, name: '聊天入口配置' });
 async function closeForm(): Promise<void> { if (await formGuard.confirmLeave()) open.value = false; }
 
@@ -465,7 +526,26 @@ const embedRow = ref<any | null>(null);
 const embedTab = ref<'script' | 'demo' | 'api' | 'ticket'>('script');
 const ticketTab = ref<'node' | 'python' | 'php'>('node');
 const HOST = kernelOrigin();
-const embedScript = computed(() => `<script src="${HOST}/widget.js" data-entry="${embedRow.value?.entry_key}" async><\/script>`);
+const embedScript = computed(() => embedRow.value?.billing
+  ? [
+    '<script>',
+    '// 在加载组件前安装。业务后端核对当前访客和扣费账户，并签发绑定此入口的短票。',
+    'window.BailingChatBilling = {',
+    '  async getSession({ entry, refresh, signal }) {',
+    '    const response = await fetch("/your-backend/chat-session", {',
+    '      method: "POST", credentials: "same-origin", signal,',
+    '      headers: { "Content-Type": "application/json" },',
+    '      body: JSON.stringify({ entry, refresh })',
+    '    });',
+    '    if (!response.ok) throw new Error("无法取得当前账户会话");',
+    '    return response.json(); // { ticket, contextKey }',
+    '  }',
+    '};',
+    '// 用户或组织变更时，调用 window.BailingChat.invalidateBillingContext()。',
+    '<\/script>',
+    `<script src="${HOST}/widget.js" data-entry="${embedRow.value.entry_key}" async><\/script>`,
+  ].join('\n')
+  : `<script src="${HOST}/widget.js" data-entry="${embedRow.value?.entry_key}" async><\/script>`);
 const demoUrl = computed(() => `${HOST}/widget/demo/${embedRow.value?.entry_key}`);
 const curlText = computed(() => [
   `curl -X POST '${HOST}/chat/${embedRow.value?.entry_key}' \\`,
@@ -552,7 +632,7 @@ async function load(): Promise<void> {
 function openCreate(): void { if (!canWrite.value || saving.value || open.value) return;
   editing.value = false;
   chatFormTab.value = 'basic';
-  Object.assign(form, { entry_key: '', name: '', route_key: '', origins_text: '', ticket_client: '', bucket: '', title: '', greeting: '', color: '#3fb950', ...APPEARANCE_DEFAULTS, rate_limit_per_min: 20, description: '', enabled: true });
+  Object.assign(form, { entry_key: '', name: '', route_key: '', origins_text: '', ticket_client: '', bucket: '', title: '', greeting: '', color: '#3fb950', ...APPEARANCE_DEFAULTS, ...emptyBilling(), rate_limit_per_min: 20, description: '', enabled: true });
   saveError.value = ''; formGuard.begin(); open.value = true;
 }
 function openEdit(row: any): void { if (!canWrite.value || saving.value || open.value || listError.value) return;
@@ -562,6 +642,9 @@ function openEdit(row: any): void { if (!canWrite.value || saving.value || open.
   Object.assign(form, {
     entry_key: row.entry_key, name: row.name, route_key: row.route_key,
     origins_text: (row.allowed_origins || []).join('\n'), ticket_client: row.ticket_client || '', bucket: row.bucket || '',
+    billing_enabled: !!row.billing, billing_issuer: row.billing?.mode === 'account_plan' ? row.billing.issuer_id : '',
+    billing_service: row.billing?.service_id ?? '', billing_account: row.billing?.mode === 'account_plan' ? row.billing.account_id ?? '' : '',
+    billing_binding_mode: row.billing?.mode === 'account_plan' && row.billing.account_id ? 'fixed' : 'session',
     title: row.title || '', greeting: row.greeting || '', color: row.color || '#3fb950',
     title_align: ap.title_align === 'left' ? 'left' : 'center',
     width: Number(ap.width) || 400, height: Number(ap.height) || 600,
@@ -626,6 +709,10 @@ async function save(): Promise<void> {
     const body = {
       entry_key: form.entry_key || undefined, name: form.name.trim(), route_key: form.route_key,
       allowed_origins: origins,
+      billing: !form.billing_enabled ? null : originalBilling.value?.mode === 'usage_plan' && !form.billing_issuer ? originalBilling.value : {
+        mode: 'account_plan', issuer_id: form.billing_issuer, service_id: form.billing_service,
+        ...(form.billing_binding_mode === 'fixed' ? { account_id: form.billing_account } : {}),
+      },
       ticket_client: form.ticket_client || undefined, bucket: form.bucket || undefined,
       title: form.title.trim() || undefined, greeting: form.greeting.trim() || undefined,
       color: form.color || undefined, rate_limit_per_min: form.rate_limit_per_min,
@@ -670,6 +757,7 @@ function entryPayload(row: any, enabled: boolean): Record<string, unknown> {
     greeting: row.greeting || undefined,
     color: row.color || undefined,
     appearance: row.appearance || undefined,
+    billing: row.billing,
     description: row.description || undefined,
   };
 }

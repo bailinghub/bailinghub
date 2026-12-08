@@ -1,3 +1,4 @@
+import { parseChatEntryBilling } from './chat-entry-billing';
 import { normalizeToolRateLimitPolicies } from '../contracts/tool-rate-limits';
 import { randomUUID } from 'node:crypto';
 import { validateBudgetPolicy } from '../runtime/budget-runtime';
@@ -284,6 +285,7 @@ export async function prepareChatEntryConfig(
     routeExists(routeKey: string): Promise<boolean>;
     entryExists(entryKey: string): Promise<boolean>;
     clientExists(appId: string): Promise<boolean>;
+    validateBilling?(billing: NonNullable<ChatEntry['billing']>, routeKey: string, ticketClient: string): Promise<string | undefined>;
     bucketExists(name: string): Promise<boolean>;
   },
 ): Promise<PrepareResult<ChatEntry>> {
@@ -296,6 +298,15 @@ export async function prepareChatEntryConfig(
   if (!entryKey) entryKey = `pub_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const ticketClient = str(input.ticket_client);
   if (ticketClient && !(await deps.clientExists(ticketClient))) return fail(`票据签发方 ${ticketClient} 不是已登记的接入方`);
+  let billing: ChatEntry['billing'];
+  if (input.billing != null) {
+    try { billing = parseChatEntryBilling(input.billing); }
+    catch (err) { return fail((err as Error).message); }
+    if (!ticketClient) return fail('套餐计费入口必须绑定业务身份票据签发方。');
+    if (!deps.validateBilling) return fail('当前实例未启用聊天入口套餐计费。');
+    const issue = await deps.validateBilling(billing, routeKey, ticketClient);
+    if (issue) return fail(issue);
+  }
   const bucketName = str(input.bucket);
   if (bucketName && !(await deps.bucketExists(bucketName))) return fail(`存储桶 ${bucketName} 未登记（先在「对象存储」建）`);
   const origins = allowedOrigins(input.allowed_origins);
@@ -311,6 +322,7 @@ export async function prepareChatEntryConfig(
       allowed_origins: origins.value,
       rate_limit_per_min: Math.min(Math.max(Number(input.rate_limit_per_min ?? 20) || 20, 1), 600),
       ticket_client: ticketClient || undefined,
+      billing,
       bucket: bucketName || undefined,
       title: optionalStr(input.title)?.slice(0, 64),
       greeting: optionalStr(input.greeting)?.slice(0, 255),

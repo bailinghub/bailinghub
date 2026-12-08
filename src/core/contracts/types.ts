@@ -39,7 +39,7 @@ export interface Job {
   callback_url?: string;
   // 远端执行器派活相关（含 route 快照：route 之后可能改/删，故落到 job 上）；kb_refs=知识检索命中快照（引用来源回流）
   // user_images/user_audio/user_files=用户原始输入里的媒体 URL 快照（只取用户发的，不含知识库注入资产）；多模态适配器据此送模型，rerun 也能复现
-  dispatch?: { target_config?: Record<string, unknown>; is_continue?: boolean; delivery?: Record<string, unknown>; route_key?: string; route_name?: string; retry?: Record<string, unknown>; tools?: Record<string, unknown>; memory?: Record<string, unknown>; kb_refs?: Array<{ seq: number; doc_id: number; title: string; score: number; snippet: string }>; user_images?: string[]; user_audio?: string[]; user_files?: Array<{ url: string; name?: string }> };
+  dispatch?: { chat_billing_bound?: true; target_config?: Record<string, unknown>; is_continue?: boolean; delivery?: Record<string, unknown>; route_key?: string; route_name?: string; retry?: Record<string, unknown>; tools?: Record<string, unknown>; memory?: Record<string, unknown>; kb_refs?: Array<{ seq: number; doc_id: number; title: string; score: number; snippet: string }>; user_images?: string[]; user_audio?: string[]; user_files?: Array<{ url: string; name?: string }> };
   attempts?: number; // 已重试次数
   run_after?: string; // queued 可被认领的最早时间（重试退避 / 延迟调度）
   claimed_at?: string; // 最近一次被 worker/executor 原子认领的时间
@@ -311,6 +311,23 @@ export interface Route {
   description?: string;
 }
 
+/** Administrator-selected usage source and model service for a visitor-authenticated entry. */
+export type ChatEntryBilling = {
+  mode: 'account_plan';
+  issuer_id: string;
+  service_id: string;
+  account_id?: string;
+  account_kind?: never;
+  organization_bindings?: never;
+} | {
+  mode: 'usage_plan';
+  issuer_id: string;
+  service_id: string;
+  account_kind: 'personal' | 'organization';
+  account_id?: string;
+  organization_bindings?: Array<{ organization_id: string; account_id: string }>;
+}
+
 /** 聊天入口：网页聊天组件的公开插座。entry_key 可公开（页面源码可见），防滥用靠 Origin 白名单+IP 限速+可停用。绑路由不绑大脑。 */
 export interface ChatEntry {
   entry_key: string;
@@ -320,6 +337,7 @@ export interface ChatEntry {
   allowed_origins: string[];   // 空数组 = 不限
   rate_limit_per_min: number;  // 按访客 IP
   ticket_client?: string;      // 签发访客票据的接入方 app_id（空=不启用票据，纯匿名）
+  billing?: ChatEntryBilling;
   bucket?: string;             // 关联的媒体存储登记名；留空走内置本地存储；落盘/落桶 URL 永久供追溯、多模态输入和业务接口入参
   title?: string;
   greeting?: string;

@@ -129,6 +129,8 @@ POST /admin/api/routes/auto-preview
 | `GET /chat/:entry_key/config` | 组件状态与配置：停用入口返回 `{enabled:false}`，组件静默不挂载；启用时返回标题/开场白/主色/品牌，**外观**（默认展开/窗口尺寸/标题对齐/气泡位置与偏移/头像/自定义气泡图标/底部品牌标识）、`upload`。`default_open` 缺省为 `false`；设为 `true` 或脚本带 `data-open="1"` 都会在加载后展开。控制台改完后，业务页面无需改嵌入代码 |
 | `POST /chat/:entry_key/rate/:job_id` | **评价回答**：体 `{rating:"up"\|"down"\|"note", visitor_id, comment?}`；`note` 表示只提交文字反馈，此时 `comment` 必填。只能评自己问出来的那条（visitor_id 须与提问时一致）；一答一评，重评覆盖。运营在控制台「聊天入口 → 评价」看汇总 |
 
+从入口配置读取 `billing.mode` 与 `billing.ticket_version`。采用业务编号套餐的 `account_plan` 入口使用 v2 账户 API 和 v3 网页票据。基于既有用量会话的 `usage_plan` 入口使用 v2 网页票据。两种模式都通过票据读取受保护的结果。[嵌入式小助手套餐计费](CHAT_ENTRY_BILLING.md)
+
 ### 1.1.1 `bailing-form` 非阻塞交互回传
 
 当最终 `done.reply` 含有符合 [WIDGET_RENDERERS.md](WIDGET_RENDERERS.md) 的 `bailing-form` fenced payload 时，官方 Widget 可把它渲染为受约束表单。当前助手任务在输出该回答后依然正常进入 `done`；用户提交或取消表单时，Widget 对**同一 `thread_id`** 再发一次 `POST /chat/:entry_key`，创建新的用户轮次和新 job。该机制不引入 `input_required` 或新的 SSE 任务状态。

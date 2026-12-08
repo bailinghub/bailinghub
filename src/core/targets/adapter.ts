@@ -25,6 +25,12 @@ export interface SendCapability {
 /** 一次调度的上下文，交给具体 target 适配器执行 */
 export interface AdapterContext {
   requestId: string;
+  /** Worker-owned model dispatcher. Only enabled for a verified package-billed chat. */
+  chatBilling?: {
+    serviceId: string;
+    promptTime: string;
+    complete(input: { messages: Record<string, unknown>[]; tools?: Record<string, unknown>[]; temperature?: number }): Promise<Response>;
+  };
   input: string;
   /** 本轮用户的原始问题（不含 KB/会话背景/权限前置等装配块）；工具检索按它选相关工具，比用装配后的 input 更准。缺省回落 input。 */
   userQuery?: string;

@@ -175,6 +175,25 @@ test('USD repository: shared allowance, soft overage, original settlement, lifet
       const other = await user(); assert.equal(await tokens.findRequest(other.actor, a.operationId), null);
       await assert.rejects(tokens.listRequests(other.actor.accountId, { cursor: a.id }), { code: 'USAGE_INVALID_INPUT' });
     });
+    await t.test('071 keeps the original employee receipt, actor key and settled charge on upgrade', async () => {
+      const { actor } = await user();
+      const original = await admit(actor, 'alpha', 'pre-organization-identity');
+      const dispatched = await tokens.commitDispatch(original.id, actor);
+      const settled = await tokens.complete(original.id, dispatched.fence!, { response, usage: { inputTokens: 2, outputTokens: 1 } });
+      const before = tokens.view(settled);
+      assert.equal(before.actor_type, 'user');
+      assert.equal(before.user_id, actor.userId);
+      assert.equal(before.billed_usd, 3);
+      await pool.query(await readFile(new URL('../../../sql/071_organization_service_sessions.sql', import.meta.url), 'utf8'));
+      const restored = await tokens.findRequest(actor, original.operationId);
+      assert.ok(restored);
+      assert.equal(restored.id, original.id);
+      assert.deepEqual(tokens.view(restored), before);
+      const [rows] = await pool.query<RowDataPacket[]>('SELECT actor_type,issuer_id FROM bz_usage_billing_requests WHERE id=?', [original.id]);
+      assert.equal(rows[0]!.actor_type, 'user');
+      assert.equal(rows[0]!.issuer_id, null);
+      assert.equal((await tokens.summary(actor.accountId)).consumedUsd, 3);
+    });
   } finally {
     await pool.end(); await admin.query(`DROP DATABASE \`${db}\``); await admin.end();
   }

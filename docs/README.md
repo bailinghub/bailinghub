@@ -8,8 +8,13 @@
 
 | 文档 | 用途 |
 |---|---|
-| [版本说明](RELEASE_NOTES_v0.11.1.md) · [English](RELEASE_NOTES_v0.11.1.en.md) | 多渠道任务追溯、模型上下文窗口与镜像分发校验。 |
-| [升级指南](UPGRADE_v0.11.1.md) · [English](UPGRADE_v0.11.1.en.md) | 从 0.10.1 升级，核对运行镜像、已有任务和模型配置。 |
+| [版本说明](RELEASE_NOTES_v0.12.0.md) · [English](RELEASE_NOTES_v0.12.0.en.md) | 业务系统按账户开通和使用模型套餐。 |
+| [升级指南](UPGRADE_v0.12.0.md) · [English](UPGRADE_v0.12.0.en.md) | 069–075 迁移、存量账户核对、SDK 下载与回退。 |
+| [业务账户套餐](EXTERNAL_BILLING_ACCOUNTS.md) · [English](EXTERNAL_BILLING_ACCOUNTS.en.md) | 模板授权、凭据、模型工具、结算与查单。 |
+| [嵌入式聊天计费](CHAT_ENTRY_BILLING.md) · [English](CHAT_ENTRY_BILLING.en.md) | 网页按签名账户计费和票据版本。 |
+| [组织模型访问](ORGANIZATION_MODEL_ACCESS.md) · [English](ORGANIZATION_MODEL_ACCESS.en.md) | 既有 v1 账户的服务 Key 和短票。 |
+| [v0.11.1 版本说明](RELEASE_NOTES_v0.11.1.md) · [English](RELEASE_NOTES_v0.11.1.en.md) | 多渠道任务追溯、模型上下文窗口与镜像分发校验。 |
+| [v0.11.1 升级指南](UPGRADE_v0.11.1.md) · [English](UPGRADE_v0.11.1.en.md) | 从 0.10.1 升级，核对运行镜像、已有任务和模型配置。 |
 | [v0.11.0 源码说明](RELEASE_NOTES_v0.11.0.md) · [English](RELEASE_NOTES_v0.11.0.en.md) | v0.11.0 多渠道任务追溯、模型上下文窗口与超限回执。 |
 | [v0.11.0 源码升级说明](UPGRADE_v0.11.0.md) · [English](UPGRADE_v0.11.0.en.md) | 从 0.10.1 升级并核对已有会话和模型服务配置。 |
 | [RELEASE_NOTES_v0.10.1.md](RELEASE_NOTES_v0.10.1.md) · [English](RELEASE_NOTES_v0.10.1.en.md) | v0.10.1：声明显式值保留、Core 优先级与实际配套包校验。 |

@@ -5,7 +5,7 @@
         <div class="page-title">
           <b>用户与用量</b>
           <UsageHelp title="用户与用量说明">
-            <p>套餐售价与周期额度分别填写：额度包一次获得与售价等额的消费额度；周期套餐每次重置为指定周期额度，不按售价自动平分。实际用量按绑定的 OpenRouter 参考价格计算，再乘套餐统一倍率。支付、开通与汇率由业务侧处理。</p>
+            <p>套餐售价与周期额度分别填写：额度包一次获得与售价等额的消费额度；周期套餐每次重置为指定周期额度，不按售价自动平分。实际用量按绑定的 OpenRouter 参考价格计算，再乘套餐统一倍率。收款、退款与汇率由业务侧处理。中枢记录套餐开通和实际用量。</p>
             <p>计费模型选填：留空按调用模型标识精确匹配 OpenRouter，填写后优先使用指定标识；不改变模型调用地址或凭证。多个参考端点需明确选择。</p>
             <p>周期套餐按每周期额度估算，额度包按整包额度估算。每个模型均假设独占该额度，已计入统一倍率，不平均分配、不可相加。对话按输入∶输出 3∶1、未命中缓存估算，实际按真实用量结算；图片按报价档位展示。</p>
             <p>参考价格不代表实际供应商账单；模型调用仍使用已配置凭证。每笔请求保存价格与倍率快照，不重算历史费用。参考价格未知时不能按免费处理。</p>
@@ -56,7 +56,7 @@
           <el-button v-if="canIssuers" :disabled="blocked" type="primary" @click="openService()">添加模型服务</el-button>
         </template>
         <el-button v-else-if="tab === 'plans' && !editing && canWrite" type="primary" :disabled="blocked" @click="openPlan()">新建套餐</el-button>
-        <router-link v-else-if="tab === 'accounts'" to="/usage-access?tab=accounts"><el-button>管理账户与成员</el-button></router-link>
+        <router-link v-else-if="tab === 'accounts'" to="/usage-access?tab=accounts"><el-button>管理账户</el-button></router-link>
       </div>
     <el-tabs v-model="tab" class="section-tabs">
       <el-tab-pane label="模型服务" name="models">
@@ -320,15 +320,28 @@
           ><el-table-column label="账户" min-width="220"
             ><template #default="{ row }"
               ><el-button link type="primary" @click="openAccount(row)">{{
-                row.label
+                row.externalIdentity?.accountId ?? row.label
               }}</el-button>
-              <div class="muted mono">{{ row.id }}</div></template
+              <div v-if="row.externalIdentity" class="muted">来源 · <code>{{ row.externalIdentity.issuerId }}</code></div>
+              <div v-else class="muted mono">{{ row.id }}</div></template
             ></el-table-column
           ><el-table-column label="类型" width="140"
             ><template #default="{ row }">{{
-              row.kind === "organization" ? "组织共享" : "个人"
+              row.kind === "organization" ? "组织共享" : row.kind === "personal" ? "个人" : "业务账户"
             }}</template></el-table-column
-          ><el-table-column label="状态" width="120"
+          ><el-table-column label="当前套餐" min-width="175"
+            ><template #default="{ row }">
+              <template v-if="row.currentPlan">
+                <span>{{ row.currentPlan.label }}</span>
+                <span v-if="row.currentPlan.state === 'suspended'" class="muted"> · 已暂停</span>
+                <span v-else-if="row.currentPlan.expiresAt !== null && row.currentPlan.expiresAt <= Date.now()" class="muted"> · 已到期</span>
+                <div class="muted">发放方 · {{ ownerLabel(row.currentPlan.sourceOwner) }}</div>
+              </template>
+              <span v-else class="muted">{{ row.currentPlan === null ? "未开通" : "待核对" }}</span>
+            </template></el-table-column
+          ><el-table-column label="套餐到期时间" min-width="150"
+            ><template #default="{ row }">{{ row.currentPlan ? time(row.currentPlan.expiresAt, "持续有效") : "—" }}</template></el-table-column
+          ><el-table-column label="账户状态" width="100"
             ><template #default="{ row }"
               ><el-tag :type="row.state === 'active' ? 'success' : 'info'">{{
                 row.state === "active" ? "可用" : "已停用"
@@ -339,7 +352,7 @@
               ><el-button link type="primary" @click="openAccount(row)"
                 >查看用量</el-button
               ><el-button
-                v-if="canAdjust"
+                v-if="canAdjust && (!row.currentPlan || row.currentPlan.sourceOwner === 'hub')"
                 link
                 type="primary"
                 :disabled="blocked || row.state !== 'active'"
@@ -348,7 +361,7 @@
               ></template
             ></el-table-column
           ><template #empty
-            >还没有账户。请先配置身份来源，由业务产品完成一次可信登录。</template
+            >暂无用量账户。业务后端可通过获准的来源为业务编号开通套餐。</template
           ></el-table
         >
         <div v-if="accountCursor" class="more">
@@ -379,7 +392,7 @@
     />
     <el-drawer
       v-model="detailOpen"
-      :title="selectedAccount?.label || '账户用量'"
+      :title="selectedAccount?.externalIdentity ? selectedAccount.externalIdentity.accountId + ' · ' + selectedAccount.externalIdentity.issuerId : selectedAccount?.label || '账户用量'"
       size="min(960px, 96vw)"
       @closed="openDeferredGrant"
       ><div class="account-detail" v-loading="detailLoading">
@@ -530,7 +543,7 @@
                   </div>
                 </div>
                 <p v-if="externalGrant" class="muted">
-                  此套餐由业务后端维护，请在原来源调整；这里保留用量与状态查询。
+                  此套餐由 {{ ownerLabel(summary.grant.sourceOwner) }} 发放，可在该来源的业务后台调整。
                 </p>
                 <p v-if="!billingReady" class="muted">
                   计费内核尚未就绪，暂不可调整套餐。
@@ -551,10 +564,12 @@
               </div>
             </div>
             <el-alert v-if="!billingReady" title="原请求计量明细在配套计费内核更新后可查看。当前套餐余额与有效期保持不变。" type="info" :closable="false" />
-            <el-table v-else :data="requests" row-key="operation_id"
+            <el-table v-else :data="requests" :row-key="requestRowKey"
               ><el-table-column label="原请求" min-width="190"
                 ><template #default="{ row }"
                   ><code>{{ row.operation_id }}</code>
+                  <div v-if="row.actor_type === 'account_credential'" class="muted">{{ row.credential_kind === 'key' ? '模型 Key' : row.credential_kind === 'ticket' ? '使用短票' : '账户凭据' }} · {{ row.issuer_id }}<template v-if="row.actor_ref"> · 调用方 {{ row.actor_ref }}</template></div>
+                  <div v-else-if="row.actor_type === 'organization_service'" class="muted">组织系统 · {{ row.issuer_id }}</div>
                   <div class="muted">
                     {{ serviceLabel(row.service_id) }}
                   </div></template
@@ -623,8 +638,8 @@
               v-for="account in accounts"
               :key="account.id"
               :value="account.id"
-              :label="account.label"
-              :disabled="account.state !== 'active'" /></el-select
+              :label="account.externalIdentity ? account.externalIdentity.accountId + ' · ' + account.externalIdentity.issuerId : account.label"
+              :disabled="account.state !== 'active' || !!account.currentPlan && account.currentPlan.sourceOwner !== 'hub'" /></el-select
           ><el-button
             v-if="accountCursor"
             link
@@ -797,6 +812,29 @@
             </span>
           </div>
         </el-form-item>
+        <template v-if="serviceForm.purpose === 'chat'">
+          <el-form-item>
+            <template #label>客户端函数调用 <UsageHelp title="客户端函数调用"><p>持组织模型凭据的客户端可声明函数，自行执行并在下一轮回传结果。此配置适用于已获准调用该模型的业务账户 Key、使用短票及组织模型凭据。请按当前供应商模型实际支持的范围配置。</p></UsageHelp></template>
+            <el-switch v-model="clientFunctionsEnabled" aria-label="客户端函数调用" />
+          </el-form-item>
+          <template v-if="serviceForm.clientFunctionCalling">
+            <el-form-item label="每次请求的函数数量上限">
+              <el-input-number v-model="serviceForm.clientFunctionCalling.maxTools" :min="1" :max="128" :precision="0" />
+            </el-form-item>
+            <el-form-item label="支持的函数选择策略">
+              <el-checkbox-group v-model="serviceForm.clientFunctionCalling.toolChoices">
+                <el-checkbox value="auto" disabled>自动选择</el-checkbox>
+                <el-checkbox value="none">禁止调用</el-checkbox>
+                <el-checkbox value="required">必须调用</el-checkbox>
+                <el-checkbox value="named">指定函数</el-checkbox>
+              </el-checkbox-group>
+            </el-form-item>
+            <el-form-item>
+              <template #label>支持并行调用参数 <UsageHelp title="支持并行调用参数"><p>启用后，客户端可显式发送 parallel_tool_calls，选择是否允许模型在一轮内请求多个函数。</p></UsageHelp></template>
+              <el-switch v-model="serviceForm.clientFunctionCalling.parallelToolCalls" aria-label="支持并行调用参数" />
+            </el-form-item>
+          </template>
+        </template>
         <div v-if="serviceForm.purpose === 'chat' || serviceForm.tool.capability === 'image_generation'" class="panel form-section">
           <el-form-item label="计费模型（选填）"><el-select v-model="serviceForm.referenceModel" filterable allow-create clearable default-first-option :loading="pricingLoading" :placeholder="serviceForm.model ? `留空使用 ${serviceForm.model}` : '留空使用调用模型标识'" @change="changeReferenceModel"><el-option v-for="m in priceModels" :key="m.id" :value="m.id" :label="`${m.label} · ${m.id}`"/></el-select></el-form-item>
           <div class="reference-match"><span>价格匹配：{{ effectiveReferenceModel || '请先选择调用模型' }}</span><el-button link type="primary" :loading="endpointsLoading" :disabled="!effectiveReferenceModel" @click="loadPriceEndpoints(true)">同步参考价格</el-button></div>
@@ -911,6 +949,7 @@ import UsageHelp from "../components/UsageHelp.vue";
 import UsageServiceReferences from "../components/UsageServiceReferences.vue";
 import { effectiveBillingModel, estimateModelAllowance, planEstimateBudget, type ReferenceQuote } from "../usage-price-preview";
 import type { ServiceReferenceReport } from "../usage-management";
+import type { UsageServiceConfig } from "../../../src/modules/usage/contracts";
 import { newBudgetForm, readBudgetForm, writeBudgetConfig, clearVerifiedBudgetRoute, type BudgetConfig } from "../usage-output-budget";
 import {
   readPresentation,
@@ -944,8 +983,10 @@ interface Plan {
 }
 interface Account {
   id: string;
+  externalIdentity?: { issuerId: string; accountId: string };
+  currentPlan?: { planId: string; label: string; sourceOwner: string; expiresAt: number | null; state: string } | null;
   label: string;
-  kind: "personal" | "organization";
+  kind: "personal" | "organization" | null;
   state: "active" | "suspended";
 }
 interface Service {
@@ -964,6 +1005,7 @@ interface Service {
     timeoutMs: number;
     contextWindowTokens?: number;
     inputModalities?: string[];
+    clientFunctionCalling?: UsageServiceConfig['clientFunctionCalling'];
     purpose?: "chat"|"tool";
     tool?: ModelTool;
     pricing?: {source:"openrouter";modelId:string;endpointId:string;kind:"chat"|"image"};
@@ -1005,6 +1047,11 @@ interface Summary {
   expiresAt: number | null;
 }
 interface RequestView {
+  actor_type?: "user" | "organization_service" | "account_credential";
+  actor_ref?: string | null;
+  credential_kind?: "ticket" | "key";
+  user_id?: string | null;
+  issuer_id?: string;
   operation_id: string;
   service_id: string;
   result_state: string;
@@ -1019,6 +1066,9 @@ interface RequestView {
     planRevision: number;
     multiplier: number;
   };
+}
+function requestRowKey(row: RequestView) {
+  return JSON.stringify([row.actor_type ?? "user", row.issuer_id ?? "", row.user_id ?? "", row.operation_id]);
 }
 interface Attempt {
   path: string;
@@ -1126,6 +1176,7 @@ const number = (n: number) =>
   Number.isFinite(n)
     ? n.toLocaleString("zh-CN", { maximumFractionDigits: 6 })
     : "—";
+const ownerLabel = (owner: string) => owner === "hub" ? "中枢" : owner.replace(/^issuer:/, "");
 const time = (n: number | null, empty = "—") =>
   n === null ? empty : new Date(n).toLocaleString("zh-CN", { hour12: false });
 const periodText = (p?: string) =>
@@ -1210,7 +1261,7 @@ async function loadAccounts(more = false) {
   if (accountsLoading.value) return;
   accountsLoading.value = true;
   try {
-    const query = new URLSearchParams({ limit: "30" });
+    const query = new URLSearchParams({ limit: "30", include_plan: "1" });
     if (more && accountCursor.value) query.set("cursor", accountCursor.value);
     const r = await api<{ items: Account[]; next_cursor: string | null }>(
       `${base}/accounts?${query}`,
@@ -1643,11 +1694,20 @@ const serviceDefaults = () => ({
   providerScope: "",
   active: true,
   ...newBudgetForm(),
+  clientFunctionCalling: undefined as UsageServiceConfig['clientFunctionCalling'],
   modalities: "unknown",
   timeoutSeconds: 120,
   maxInputBytes: 8388608,
 });
 const serviceForm = reactive(serviceDefaults());
+const clientFunctionsEnabled = computed({
+  get: () => !!serviceForm.clientFunctionCalling,
+  set: (enabled: boolean) => {
+    serviceForm.clientFunctionCalling = enabled
+      ? { maxTools: 1, toolChoices: ['auto'], parallelToolCalls: false }
+      : undefined;
+  },
+});
 let openedService: Service | undefined;
 interface ContextMetadata { context_window_tokens: number | null; source_url: string | null }
 const contextMetadata = ref<ContextMetadata>();
@@ -1729,6 +1789,7 @@ async function loadPriceEndpoints(sync = false) {
   finally {if(sequence === endpointPriceSequence) endpointsLoading.value = false;}
 }
 function changeCallingModel() {
+  serviceForm.clientFunctionCalling = undefined;
   contextOverride.value = undefined;
   void loadContextWindow();
   if (serviceForm.budgetMode === "explicit") clearVerifiedBudgetRoute(serviceForm);
@@ -1740,6 +1801,7 @@ function changeOutputParameter() {
 }
 function changeReferenceModel() {serviceForm.referenceEndpoint = ''; void loadPriceEndpoints();}
 function changePurpose() {
+  if (serviceForm.purpose === 'tool') serviceForm.clientFunctionCalling = undefined;
   contextOverride.value = undefined;
   void loadContextWindow();
   serviceForm.pricingKind = serviceForm.purpose === 'chat' ? 'chat' : 'image';
@@ -1881,6 +1943,9 @@ function openService(service?: Service) {
           providerScope: service.config.providerScope,
           active: service.state === "active",
           ...readBudgetForm(service.config),
+          clientFunctionCalling: service.config.clientFunctionCalling && service.config.purpose !== 'tool'
+            ? { ...service.config.clientFunctionCalling, toolChoices: [...service.config.clientFunctionCalling.toolChoices] }
+            : undefined,
           modalities: service.config.inputModalities
             ? service.config.inputModalities.includes("image")
               ? "text_image"
@@ -1933,6 +1998,12 @@ async function saveService() {
       timeoutMs: serviceForm.timeoutSeconds * 1000,
     };
     if (serviceForm.purpose === 'chat') {
+      const functions = serviceForm.clientFunctionCalling;
+      if (functions) {
+        if (!Number.isInteger(functions.maxTools) || functions.maxTools < 1 || functions.maxTools > 128)
+          throw new Error('请填写 1–128 之间的函数数量上限。');
+        config.clientFunctionCalling = { ...functions, toolChoices: [...functions.toolChoices] };
+      }
       if (contextLoading.value) throw new Error('正在查询上下文窗口，请稍后保存。');
       const window = contextWindow.value;
       const limit = contextMetadata.value?.context_window_tokens;

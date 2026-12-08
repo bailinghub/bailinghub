@@ -39,6 +39,8 @@ Image adapters accept only declared, supported text-to-image parameters. An atta
 
 ## Client API
 
+For accounts billed by an external reference, read `model_gateway.model_tools` from `GET /usage/v2/capabilities`. Discover plan-authorized model tools via `GET /usage/v2/model/tools`. When the chat model requests a tool, the host submits its arguments with a durable operation ID to `POST /usage/v2/model/tools/requests`. Recover the result and billing status from `GET /usage/v2/model/requests/{operation_id}`. [External billing accounts](EXTERNAL_BILLING_ACCOUNTS.md)
+
 Discover `model_gateway.supported=true` in `GET /usage/v1/capabilities`. Its schema is `bailing.model-gateway.v1`, with `billing_unit=USD`, `orchestration=host` and `turn_required=false`.
 
 | Endpoint | Purpose |
@@ -60,7 +62,7 @@ For chat, `result_state=complete` means the provider exchange was saved, not tha
 
 Trusted backends retain the existing identity-exchange entry point. `model_access: token_gateway` identifies plan-scoped credentials, not a legacy Token allowance mode; `service` remains restricted to one model. Identity, business authority, fixed session scope, approvals and business-call archives remain independent and are not expanded by a plan.
 
-Console endpoints use `/admin/api/usage/billing/`. Business backends can use `/usage/v1/external/billing/plans` and `/accounts/{id}/summary|grant|control`, retaining source ownership, permissions and idempotent grants.
+Console endpoints use `/admin/api/usage/billing/`. Business backends can use `/usage/v1/external/billing/plans` and `/accounts/{id}/summary|grant|control|reset`, retaining source ownership, permissions and idempotent grants. Administrators can delegate reset or replacement of Hub-owned grants per account. See [Issuer billing and delegation](ISSUER_BILLING_DELEGATION.en.md) for policy, SDK calls, and receipts.
 
 ## Installation
 

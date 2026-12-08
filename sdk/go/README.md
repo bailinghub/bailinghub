@@ -11,6 +11,18 @@ It provides:
 - OpenAPI tool spec builder
 - a lightweight HubClient for `/run`, `/jobs/{id}`, and `/send`
 
+## Installation
+
+Use Go 1.21 or later. Keep a checkout of [Core v0.12.0](https://github.com/bailinghub/bailinghub/tree/v0.12.0/sdk/go) next to your application. Run these commands in the application module and import `github.com/bailinghub/bailinghub/sdk/go/bailingconnect`.
+
+```bash
+git clone --depth 1 --branch v0.12.0 https://github.com/bailinghub/bailinghub.git ../bailinghub-v0.12.0
+go mod edit -replace github.com/bailinghub/bailinghub/sdk/go=../bailinghub-v0.12.0/sdk/go
+go get github.com/bailinghub/bailinghub/sdk/go/bailingconnect@v0.0.0
+```
+
+The replacement uses the pinned checkout when building the application. Keep it at the same relative path in CI.
+
 ## Run Example
 
 ```bash
@@ -23,6 +35,17 @@ go run ./examples/build-spec
 ```go
 ticket, err := bailingconnect.SignTicket("client-token", tenantID+":"+userID, 7200)
 ```
+
+### Usage-plan chat
+
+The host backend calls `POST /usage/v2/model-tickets` with its authorized billing `account_id`, the visitor’s stable `actor_ref` and an issuance `request_key`. Sign the resulting model ticket receipt for the web widget.
+
+```go
+// Decode the server response into bailingconnect.AccountModelTicket.
+ticket, err := bailingconnect.SignAccountTicket(clientToken, entryKey, receipt)
+```
+
+Return the widget ticket and a stable context key to the browser. The issuer credential, entry signing secret and model bearer stay on the backend. [Widget billing contract](../../docs/CHAT_ENTRY_BILLING.md)
 
 ## Verify Tool Call
 

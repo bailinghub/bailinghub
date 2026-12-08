@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func SignTicket(clientToken, uid string, ttlSeconds int64) (string, error) {
@@ -29,6 +30,86 @@ func SignTicketExpiresAt(clientToken, uid string, expiresAt int64) (string, erro
 	body, _ := json.Marshal(map[string]any{"uid": uid, "exp": expiresAt})
 	payload := base64.RawURLEncoding.EncodeToString(body)
 	return "v1." + payload + "." + hmacHex(clientToken, payload), nil
+}
+
+// BillingTicketSession is the session object returned by a server-side usage exchange.
+// ExpiresAt is Unix time in milliseconds.
+type BillingTicketSession struct {
+	IssuerID  string `json:"issuerId"`
+	UserID    string `json:"userId"`
+	SessionID string `json:"sessionId"`
+	AccountID string `json:"accountId"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
+var billingOrganizationID = regexp.MustCompile(`^[^\x00-\x1f\x7f]{1,128}$`)
+var billingEntryKey = regexp.MustCompile(`^pub_[A-Za-z0-9_-]{8,64}$`)
+
+// SignBillingTicket signs a short-lived widget ticket. An empty organizationID uses the session account ID.
+func SignBillingTicket(clientToken, uid, entryKey string, session BillingTicketSession, organizationID string) (string, error) {
+	if strings.TrimSpace(clientToken) == "" || strings.TrimSpace(uid) == "" || len(uid) > 64 || !billingEntryKey.MatchString(entryKey) {
+		return "", errors.New("invalid ticket secret, uid or entryKey")
+	}
+	for _, value := range []string{session.IssuerID, session.UserID, session.SessionID, session.AccountID} {
+		if strings.TrimSpace(value) == "" {
+			return "", errors.New("a complete usage session is required")
+		}
+	}
+	now := time.Now().Unix()
+	exp := min(now+300, session.ExpiresAt/1000)
+	if exp <= now {
+		return "", errors.New("usage session expired")
+	}
+	billing := map[string]string{"issuer_id": session.IssuerID, "user_id": session.UserID, "session_id": session.SessionID}
+	if organizationID == "" {
+		billing["account_id"] = session.AccountID
+	} else {
+		if !utf8.ValidString(organizationID) || !billingOrganizationID.MatchString(organizationID) {
+			return "", errors.New("organizationID must be a nonempty string")
+		}
+		billing["organization_id"] = organizationID
+	}
+	body, err := json.Marshal(map[string]any{"uid": uid, "exp": exp, "entry_key": entryKey, "billing": billing})
+	if err != nil {
+		return "", err
+	}
+	signed := "v2." + base64.RawURLEncoding.EncodeToString(body)
+	return signed + "." + hmacHex(clientToken, signed), nil
+}
+
+// AccountModelTicket contains the public fields of a server-issued account model ticket.
+type AccountModelTicket struct {
+	ID        string `json:"id"`
+	IssuerID  string `json:"issuer_id"`
+	AccountID string `json:"account_id"`
+	ActorRef  string `json:"actor_ref"`
+	Kind      string `json:"kind"`
+	State     string `json:"state"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+// SignAccountTicket binds a private widget session to the backend's visitor and payer.
+func SignAccountTicket(clientToken, entryKey string, ticket AccountModelTicket) (string, error) {
+	if strings.TrimSpace(clientToken) == "" || !billingEntryKey.MatchString(entryKey) || ticket.Kind != "ticket" || ticket.State != "active" || len(ticket.ActorRef) > 64 {
+		return "", errors.New("invalid account model ticket or entry")
+	}
+	for _, field := range []string{ticket.ID, ticket.IssuerID, ticket.AccountID, ticket.ActorRef} {
+		if strings.TrimSpace(field) == "" {
+			return "", errors.New("incomplete account model ticket")
+		}
+	}
+	now := time.Now().Unix()
+	exp := min(now+300, ticket.ExpiresAt/1000)
+	if exp <= now {
+		return "", errors.New("account model ticket expired")
+	}
+	billing := map[string]string{"issuer_id": ticket.IssuerID, "account_id": ticket.AccountID, "ticket_id": ticket.ID}
+	body, err := json.Marshal(map[string]any{"uid": ticket.ActorRef, "exp": exp, "entry_key": entryKey, "billing": billing})
+	if err != nil {
+		return "", err
+	}
+	signed := "v3." + base64.RawURLEncoding.EncodeToString(body)
+	return signed + "." + hmacHex(clientToken, signed), nil
 }
 
 func SignToolCall(secret string, ts int64, method, pathWithQuery, body, onBehalfOf, jobID string) string {

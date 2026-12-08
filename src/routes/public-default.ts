@@ -3,7 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { cfg, cfgStore, edition, isPaused, queue, store } from '../app/runtime';
 import { serveConsoleFromRoot } from '../app/http';
-import { handleChat, handleChatConfig, handleChatEvents, handleChatRate, handleChatThread, handleChatUpload, serveChatDemo } from './chat-default';
+import { handleChat, handleChatConfig, handleChatEvents, handleChatResult, handleChatRate, handleChatThread, handleChatUpload, serveChatDemo } from './chat-default';
 import { handlePublicHttpFor, type PublicHttpDeps } from './public';
 import { checkReadinessFor } from '../app/readiness';
 import { createOperationalMetricsEndpointFor } from '../app/operational-metrics';
@@ -34,6 +34,7 @@ export function defaultPublicHttpDeps(): PublicHttpDeps {
     handleChat,
     handleChatConfig,
     handleChatEvents,
+    handleChatResult,
     handleChatThread,
     handleChatUpload,
     handleChatRate,

@@ -43,6 +43,7 @@ export interface PublicHttpDeps {
   serveConsole: (urlPath: string, res: ServerResponse, head?: boolean) => void;
   handleChat(req: IncomingMessage, res: ServerResponse, entryKey: string): Promise<void>;
   handleChatConfig(req: IncomingMessage, res: ServerResponse, entryKey: string): Promise<void>;
+  handleChatResult(req: IncomingMessage, res: ServerResponse, entryKey: string, jobId: string): Promise<void>;
   handleChatEvents(req: IncomingMessage, res: ServerResponse, entryKey: string, jobId: string, url: URL): Promise<void>;
   handleChatThread(req: IncomingMessage, res: ServerResponse, entryKey: string, url: URL): Promise<void>;
   handleChatUpload(req: IncomingMessage, res: ServerResponse, entryKey: string): Promise<void>;
@@ -294,19 +295,23 @@ export async function handlePublicHttpFor(deps: PublicHttpDeps, req: IncomingMes
     serveStaticFile(res, join(deps.cfg.root, 'web', 'widget', 'widget.js'), 'text/javascript; charset=utf-8', head);
     return true;
   }
-  const mChatDemo = method === 'GET' ? path.match(/^\/widget\/demo\/([a-z0-9_-]{4,32})$/) : null;
+  const mChatDemo = method === 'GET' ? path.match(/^\/widget\/demo\/([A-Za-z0-9_-]{4,68})$/) : null;
   if (mChatDemo) { deps.serveChatDemo(res, mChatDemo[1]!); return true; }
-  const mChat = method === 'POST' ? path.match(/^\/chat\/([a-z0-9_-]{4,32})$/) : null;
+  const mChat = method === 'POST' ? path.match(/^\/chat\/([A-Za-z0-9_-]{4,68})$/) : null;
   if (mChat) { await deps.handleChat(req, res, mChat[1]!); return true; }
-  const mChatCfg = method === 'GET' ? path.match(/^\/chat\/([a-z0-9_-]{4,32})\/config$/) : null;
+  const mChatCfg = method === 'GET' ? path.match(/^\/chat\/([A-Za-z0-9_-]{4,68})\/config$/) : null;
   if (mChatCfg) { await deps.handleChatConfig(req, res, mChatCfg[1]!); return true; }
-  const mChatEvents = method === 'GET' ? path.match(/^\/chat\/([a-z0-9_-]{4,32})\/events\/([0-9a-f-]{36})$/) : null;
+  const paidResult = method === 'POST' ? path.match(/^\/chat\/([A-Za-z0-9_-]{4,68})\/jobs\/([0-9a-f-]{36})\/result$/) : null;
+  if (paidResult) { await deps.handleChatResult(req, res, paidResult[1]!, paidResult[2]!); return true; }
+  const paidHistory = method === 'POST' ? path.match(/^\/chat\/([A-Za-z0-9_-]{4,68})\/history$/) : null;
+  if (paidHistory) { await deps.handleChatThread(req, res, paidHistory[1]!, url); return true; }
+  const mChatEvents = method === 'GET' ? path.match(/^\/chat\/([A-Za-z0-9_-]{4,68})\/events\/([0-9a-f-]{36})$/) : null;
   if (mChatEvents) { await deps.handleChatEvents(req, res, mChatEvents[1]!, mChatEvents[2]!, url); return true; }
-  const mChatThread = method === 'GET' ? path.match(/^\/chat\/([a-z0-9_-]{4,32})\/thread$/) : null;
+  const mChatThread = method === 'GET' ? path.match(/^\/chat\/([A-Za-z0-9_-]{4,68})\/thread$/) : null;
   if (mChatThread) { await deps.handleChatThread(req, res, mChatThread[1]!, url); return true; }
-  const mChatUpload = method === 'POST' ? path.match(/^\/chat\/([a-z0-9_-]{4,32})\/upload$/) : null;
+  const mChatUpload = method === 'POST' ? path.match(/^\/chat\/([A-Za-z0-9_-]{4,68})\/upload$/) : null;
   if (mChatUpload) { await deps.handleChatUpload(req, res, mChatUpload[1]!); return true; }
-  const mChatRate = method === 'POST' ? path.match(/^\/chat\/([a-z0-9_-]{4,32})\/rate\/([0-9a-f-]{36})$/) : null;
+  const mChatRate = method === 'POST' ? path.match(/^\/chat\/([A-Za-z0-9_-]{4,68})\/rate\/([0-9a-f-]{36})$/) : null;
   if (mChatRate) { await deps.handleChatRate(req, res, mChatRate[1]!, mChatRate[2]!); return true; }
 
   return false;

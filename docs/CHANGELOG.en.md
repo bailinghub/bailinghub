@@ -12,7 +12,7 @@ For the current integration contract, use:
 
 ## Recording Rules
 
-Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.11.1.en.md).
+Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.12.0.en.md).
 
 Each public version should describe:
 
@@ -21,6 +21,15 @@ Each public version should describe:
 - database schema changes;
 - validation commands;
 - related docs.
+
+## v0.12.0 - Business account plans and metered model access
+
+2026-12-08
+
+- Grant a plan before first login using an issuer-scoped business reference. Read eligible templates and permitted management actions. Reset an allowance with its existing expiry, or replace the plan with a permitted template.
+- Issue account model tickets or scoped keys. A shared chat entry can follow the signed billing account. The console shows current plans, expiration and credential metadata. Administrators can delegate selected v1 plan actions by account.
+- Hosts can use approved chat services for client-declared functions and discover v2 model tools such as image generation. Recover a permitted tool result by its original operation ID.
+- Apply migrations 069–075 when upgrading from 0.11.1. [Release notes](RELEASE_NOTES_v0.12.0.en.md) · [Upgrade and SDK downloads](UPGRADE_v0.12.0.en.md)
 
 ## v0.11.1 - Task tracing, model context windows and verified image mirrors
 

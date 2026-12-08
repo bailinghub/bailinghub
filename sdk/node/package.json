@@ -1,6 +1,6 @@
 {
   "name": "@bailinghub/connect",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "BailingHub hub business-side SDK for tool specs, HMAC verification, callbacks and authz probes.",
   "type": "module",
   "main": "./src/index.mjs",
@@ -14,7 +14,8 @@
   "files": [
     "src",
     "examples",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "license": "Apache-2.0",
   "engines": {

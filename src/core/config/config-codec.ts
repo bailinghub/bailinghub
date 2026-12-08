@@ -1,3 +1,4 @@
+import { parseChatEntryBilling } from './chat-entry-billing';
 import { normalizeToolRateLimitPolicies } from '../contracts/tool-rate-limits';
 import type { PageRule } from '../platform/pagecontext';
 import type { AlertRule, Channel, ChatEntry, Client, Credential, ExecutorToken, ProjectReg, Route, StorageBucket, TargetDef, ToolApproval, ToolProvider, TraceSeverity, TraceStage } from '../contracts/types';
@@ -89,6 +90,7 @@ export function rowChatEntry(r: any): ChatEntry {
     allowed_origins: ao ? (typeof ao === 'string' ? JSON.parse(ao) : ao) : [],
     rate_limit_per_min: Number(r.rate_limit_per_min ?? 20),
     ticket_client: r.ticket_client ?? undefined,
+    billing: r.billing == null ? undefined : parseChatEntryBilling(typeof r.billing === 'string' ? JSON.parse(r.billing) : r.billing),
     bucket: r.bucket ?? undefined,
     title: r.title ?? undefined, greeting: r.greeting ?? undefined, color: r.color ?? undefined,
     appearance: r.appearance ? (typeof r.appearance === 'string' ? JSON.parse(r.appearance) : r.appearance) : undefined,

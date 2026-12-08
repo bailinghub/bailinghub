@@ -229,7 +229,7 @@ test('account deletion serializes with an issuer configuration that tries to add
   try {
     const { account } = await h.organization();
     await h.suspend(account.id);
-    const hold = gate(h, (sql, args) => sql === 'SELECT state FROM bz_usage_accounts WHERE id=? FOR SHARE' && args[0] === account.id);
+    const hold = gate(h, (sql, args) => sql.startsWith('SELECT state FROM bz_usage_accounts WHERE id=?') && sql.endsWith(' FOR SHARE') && args[0] === account.id);
     try {
       const source = assert.rejects(h.identity.createIssuer(h.issuerInput('late-reference', [account.id])), { code: 'USAGE_ACCOUNT_FORBIDDEN' });
       await hold.reached; await h.remove('account', account.id,2); hold.release(); await source;

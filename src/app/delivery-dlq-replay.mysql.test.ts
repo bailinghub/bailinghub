@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createPool } from 'mysql2/promise';
@@ -49,12 +49,15 @@ async function fixture(upgrade = false) {
   }
 }
 
-test('MySQL v0.9.2 data upgrades through 068 once and preserves old native/executor records', { skip: !enabled || !baselineRoot }, async () => {
+test('MySQL v0.9.2 data upgrades once and preserves old native/executor records', { skip: !enabled || !baselineRoot }, async () => {
   const h = await fixture(true);
   try {
     const [before]: any = await h.pool.query('SELECT id,parent_job_id,channel,recipient,content,error,resolved FROM bz_delivery_dlq ORDER BY id');
     const upgrade = await migrateBailingHubCoreSchema({ mysql: h.mysql, logger: { log() {}, warn() {} } });
-    assert.deepEqual(upgrade.appliedFiles, [migrationName, '068_notification_outbox.sql']);
+    const migrations = await readdir(new URL('../../sql/', import.meta.url));
+    const expected = migrations.filter(name => /^\d{3}_.+\.sql$/.test(name) && name >= migrationName).sort();
+    assert.equal(expected[0], migrationName);
+    assert.deepEqual(upgrade.appliedFiles, expected);
     const [after]: any = await h.pool.query('SELECT id,parent_job_id,channel,recipient,content,error,resolved FROM bz_delivery_dlq ORDER BY id');
     assert.deepEqual(after, before);
     assert.equal(await classifyDeliveryDlq((await h.ledger.get(h.executorId))!, h.store), 'executor_target');

@@ -38,7 +38,7 @@ test('business issuer SDKs use the Core USD billing HTTP contract without invoki
     } });
     const outsider = await h.identity.createIssuer({ id: 'synthetic-outsider', label: 'Synthetic outsider', permissions: ['usage:read'], service_ids: [h.service.id] });
     const client = new UsageIssuerClient({ baseUrl: h.baseUrl, issuerToken: h.issuerToken });
-    await t.test('Node: identity, catalog, period allowance, exact replay, control, credits and ownership', async () => {
+    await t.test('Node: identity, catalog, period allowance, exact replay, control, credits, reset and ownership', async () => {
       const identity = { tenant: 'synthetic-sdk', subject: randomUUID() };
       const loginInput = { ...identity, request_key: randomUUID(), service_id: h.service.id, model_access: 'token_gateway' as const };
       const login = await client.exchangeSession(loginInput), accountId = login.session.accountId;
@@ -69,6 +69,12 @@ test('business issuer SDKs use the Core USD billing HTTP contract without invoki
       assert.equal(credits.revision, 3);
       const current = await client.getBillingSummary(accountId);
       assert.equal(current.availableUsd, 12); assert.equal(current.presentation.displayValue, '12000');
+      const resetInput = { request_key: 'reset-credits', expected_revision: 3 };
+      const reset = await client.resetBillingAllowance(accountId, resetInput);
+      assert.equal(reset.revision, 4); assert.equal(reset.reset?.previousGrantId, credits.id);
+      assert.equal(reset.expiresAt, credits.expiresAt);
+      assert.deepEqual(await client.resetBillingAllowance(accountId, resetInput), reset);
+      await assert.rejects(client.resetBillingAllowance(accountId, { ...resetInput, request_key: 'stale-reset' }), sdkError('USAGE_REVISION_CONFLICT'));
       const foreign = new UsageIssuerClient({ baseUrl: h.baseUrl, issuerToken: outsider.credential! });
       await assert.rejects(foreign.getBillingSummary(accountId), sdkError('USAGE_ACCOUNT_FORBIDDEN'));
       await assert.rejects(foreign.grantBillingPlan(accountId, grantInput), sdkError('USAGE_FORBIDDEN'));
@@ -76,14 +82,14 @@ test('business issuer SDKs use the Core USD billing HTTP contract without invoki
       assert.deepEqual(await client.revokeUser(identity), { revoked: true });
       await assert.rejects(client.exchangeSession({ ...loginInput, request_key: 'after-revoke' }), sdkError('USAGE_ACCOUNT_SUSPENDED'));
       const [rows] = await h.pool.query<any[]>('SELECT COUNT(*) AS n FROM bz_usage_billing_grants WHERE account_id=?', [accountId]);
-      assert.equal(Number(rows[0].n), 2);
+      assert.equal(Number(rows[0].n), 3);
     });
     await t.test('PHP7: default HTTP transport uses the same Core routes and dollar allowance contract', async () => {
       const result = await runPhp({ baseUrl: h.baseUrl, issuerToken: h.issuerToken, outsiderToken: outsider.credential!,
         subject: randomUUID(), serviceId: h.service.id, periodPlanId, creditsPlanId });
-      assert.equal(result.checks, 'passed'); assert.equal(result.revision, 3);
+      assert.equal(result.checks, 'passed'); assert.equal(result.revision, 4);
       const [rows] = await h.pool.query<any[]>('SELECT COUNT(*) AS n FROM bz_usage_billing_grants WHERE account_id=?', [result.accountId]);
-      assert.equal(Number(rows[0].n), 2);
+      assert.equal(Number(rows[0].n), 3);
       const summary = await h.tokens.summary(result.accountId);
       assert.equal(summary.grant?.id, result.grantId);
     });

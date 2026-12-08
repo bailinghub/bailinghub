@@ -1,7 +1,16 @@
+import type { ClientFunctionCalling } from './client-function-calling';
 import type { PricingBinding } from './pricing';
 import type { ModelToolConfig } from './model-tools';
 import type { PoolConnection } from "mysql2/promise";
 export interface UsageActor {
+  /** Absent on historical human actors. Organization principals never require a human membership. */
+  actorType?: 'user' | 'organization_service' | 'account_credential';
+  credentialRevision?: number;
+  externalAccountId?: string;
+  actorRef?: string;
+  allowedServiceIds?: string[];
+  issuerId?: string;
+  principalId?: string;
   userId: string;
   accountId: string;
   sessionId: string;
@@ -11,7 +20,8 @@ export interface UsageActor {
 export type UsageActorValidator = (connection: PoolConnection, actor: UsageActor) => Promise<void>;
 export interface UsageAccount {
   id: string;
-  kind: "personal" | "organization";
+  externalIdentity?: { issuerId: string; accountId: string };
+  kind: "personal" | "organization" | null;
   label: string;
   state: "active" | "suspended" | "archived";
   revision: number;
@@ -39,6 +49,7 @@ export interface UsageServiceConfig {
   /** Operator-verified model metadata; absence means unknown, never a guessed context window. */
   contextWindowTokens?: number;
   inputModalities?: ('text' | 'image')[];
+  clientFunctionCalling?: ClientFunctionCalling;
 }
 export interface UsageService {
   id: string;

@@ -22,6 +22,7 @@ export interface PrepareAdapterContextInput {
   session: SessionTarget;
   projectPath: string | null;
   cfg: AppConfig;
+  chatBilling?: AdapterContext['chatBilling'];
   credentialStore?: CredentialStoreLike | null;
   targetTimeoutMs: (target: string, targetConfig: Record<string, unknown>) => number;
   assembleToolRuntime: (job: Job, route: Route | null) => Promise<ToolRuntime | 'subject_locked' | undefined>;
@@ -85,7 +86,7 @@ export async function prepareAdapterContext(input: PrepareAdapterContextInput): 
   const target = input.job.target ?? '';
   let targetConfig = normalizeTargetConfig(target, input.route?.target_config ?? input.job.dispatch?.target_config ?? {});
   if (target === 'llm') {
-    targetConfig = await injectLlmRuntimeCredentials(targetConfig, input.cfg, input.credentialStore);
+    if (!input.chatBilling) targetConfig = await injectLlmRuntimeCredentials(targetConfig, input.cfg, input.credentialStore);
     if (supportsPresentationRenderer(input.job.metadata, 'bailing-chart')) {
       targetConfig = appendSystemPrompt(targetConfig, BAILING_CHART_PROMPT);
     }
@@ -136,6 +137,7 @@ export async function prepareAdapterContext(input: PrepareAdapterContextInput): 
 
   return {
     requestId: input.job.request_id,
+    chatBilling: input.chatBilling,
     input: input.fullInput,
     userQuery: input.job.input_preview || input.fullInput,
     userImages: input.job.dispatch?.user_images ?? [],

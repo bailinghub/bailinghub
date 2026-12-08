@@ -25,3 +25,22 @@ function applyBillingPlan($baseUrl, $issuerToken, $accountId, array $grantInput)
     $summary = $issuer->getBillingSummary($accountId);
     return $summary['presentation'];
 }
+
+/** Call only after your backend authorizes this operator to reset this account. */
+function prepareBillingReset($baseUrl, $issuerToken, $accountId, $resetRequestKey)
+{
+    $issuer = new \Bailing\Connect\UsageClient($baseUrl, $issuerToken);
+    $summary = $issuer->getBillingSummary($accountId);
+    if ($summary['grant'] === null) throw new RuntimeException('An existing billing grant is required');
+    // Persist this exact body with the approved reset operation before sending it.
+    $resetInput = array('request_key' => $resetRequestKey, 'expected_revision' => $summary['grant']['revision']);
+    return array('accountId' => $accountId, 'resetInput' => $resetInput);
+}
+
+/** A reset retains the original expiry; it does not renew the plan or erase history. */
+function applyBillingReset($baseUrl, $issuerToken, $accountId, array $resetInput)
+{
+    $issuer = new \Bailing\Connect\UsageClient($baseUrl, $issuerToken);
+    // If outcome is unknown, reconcile using the original saved key and body. Never prepare again.
+    return $issuer->resetBillingAllowance($accountId, $resetInput);
+}

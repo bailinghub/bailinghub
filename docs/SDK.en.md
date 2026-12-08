@@ -2,7 +2,7 @@
 
 BailingHub SDKs are helper libraries for business systems.
 
-They do six things:
+The core integration helpers cover these operations.
 
 1. generate OpenAPI tool specs
 2. verify signed tool calls from the hub
@@ -17,7 +17,7 @@ The SDK is a convenience layer. The stable contract is still OpenAPI + `x-agent-
 
 | Runtime | Path | Purpose |
 |---|---|---|
-| PHP 8+ | `sdk/php` | Attribute-based tool declarations and signature helpers. |
+| PHP 8.1+ | `sdk/php` | Attribute-based tool declarations and signature helpers. |
 | PHP 7.3+ | `sdk/php7` | Builder-style tool declarations for older PHP projects. |
 | Node.js | `sdk/node` | `buildOpenApiSpec`, `tool`, `param`, `signTicket`, `HubClient`, verification helpers. |
 | Python | `sdk/python` | `build_openapi_spec`, `tool`, `param`, `sign_ticket`, `HubClient`, verification helpers. |
@@ -25,9 +25,13 @@ The SDK is a convenience layer. The stable contract is still OpenAPI + `x-agent-
 | Go 1.21+ | `sdk/go` | Standard-library SDK for Go services and gateways. |
 | .NET 8+ | `sdk/dotnet` | Standard-library SDK for C# business services. |
 
+## Install a billing SDK
+
+Use the versioned PHP, PHP 7 or Node archive linked in the [upgrade and SDK guide](UPGRADE_v0.12.0.en.md). Python, Java, Go and .NET have tagged source distributions. All seven packages can sign the v3 embedded account ticket. PHP, PHP 7 and Node also expose issuer-side plan management and credential methods. The PHP clients support regular and streamed model requests and operation lookup. Model tools are available through the [v2 HTTP API](EXTERNAL_BILLING_ACCOUNTS.en.md).
+
 ## Common Helper Surface
 
-The exact method names follow each language's style, but every official SDK should cover the same surface:
+Method names follow each language's conventions. The table describes the helpers shared by the business integrations.
 
 | Capability | PHP | Node | Python | Java / Go / .NET |
 |---|---|---|---|---|

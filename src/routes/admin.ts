@@ -223,7 +223,7 @@ export async function handleAdminApiFor(deps: AdminApiDeps, method: string, path
   if (await handleAdminBrandingApiFor({ brandingProvider: deps.brandingProvider }, method, path, req, res)) return true;
   if (await handleAdminAccessApiFor({ configStore, stateStore: deps.stateStore, now: deps.now }, method, path, req, res, principal)) return true;
   if (await handleAdminToolProviderApiFor({ cfg: deps.cfg, configStore, stateStore: deps.stateStore, toolIndex: deps.toolIndex, now: deps.now, sleep: deps.sleep }, method, path, req, res, principal)) return true;
-  if (await handleAdminChatApiFor({ configStore }, method, path, req, res)) return true;
+  if (await handleAdminChatApiFor({ configStore, canManageBilling: can(principal, 'usage:issuers') }, method, path, req, res)) return true;
   if (await handleAdminKbApiFor({ kbService: deps.kbService, kbSync: deps.kbSync, stateStore: deps.stateStore, now: deps.now }, method, path, req, res)) return true;
   if (await handleAdminInfraApiFor({ configStore }, method, path, req, res)) return true;
   if (await handleAdminDispatchConfigApiFor({ configStore, defaultProfile: deps.cfg.defaultProfile, refreshTargets: deps.refreshTargets, targetRegistry: deps.targetRegistry }, method, path, req, res)) return true;

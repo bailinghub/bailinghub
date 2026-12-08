@@ -6,15 +6,14 @@
           <b>接入设置</b>
           <UsageHelp title="接入设置说明">
             <template v-if="tab === 'issuers'">
-              <p><b>身份来源：</b>业务产品负责登录，中枢按可信使用人管理模型额度。例如企业统一登录服务或独立 AI 助手后端。</p>
-              <p>创建来源时选择允许的模型服务；产品校验登录后，以稳定主体标识交换短期使用凭证。来源凭证仅交给可信服务端，不放入客户端或模型上下文。</p>
-              <p>闲置来源可以删除；已有登录身份或用量关联时请停用，删除前会显示占用原因。</p>
-              <p>登录会自动建立个人账户；团队共享额度时，再创建组织账户并添加成员。</p>
+              <p>身份来源代表可信业务后端。管理员在“账户授权”里配置允许的操作、套餐模板和模型服务。业务后端在此范围内按业务账户编号开通套餐、签发模型凭据。</p>
+              <p>来源凭证仅交给可信业务后端。使用原登录换票接口的产品仍可配置个人与组织共享账户。</p>
+              <p>删除来源前可查看占用情况。有用量或登录记录的来源可停用。</p>
             </template>
             <template v-else>
-              <p><b>账户与成员：</b>登录会自动建立个人账户。组织账户需明确添加成员，再从套餐页开通共用额度。</p>
-              <p>个人和共享账户停用后均可移除，历史不受影响。在“已移除”中可恢复原账户，恢复后仍停用，不补发额度；原使用凭证不恢复。组织成员在账户详情中管理。</p>
-              <p>这里管理共享账户与成员；业务授权与审批仍由原系统负责，共享用量账户不会额外授予业务权限。</p>
+              <p>业务账户按身份来源和业务后端提供的编号区分。套餐和用量归入对应账户，业务系统决定编号代表谁以及业务侧的操作权限。</p>
+              <p>点开业务账户可查看该账户的模型凭据。使用登录换票的个人或组织账户可在详情中查看成员。</p>
+              <p>停用的账户可以移除。在“已移除”中恢复的账户仍为停用状态，保留原用量记录。</p>
             </template>
           </UsageHelp>
         </div>
@@ -35,9 +34,9 @@
     <section v-if="pending" class="panel pending">
       <b>有一项配置需要核对原结果</b>
       <p>
-        已保留原提交内容。重试继续使用原请求，不会新建另一份账户或重复变更成员。
+        重试会使用原请求核对本次配置的结果。
       </p>
-      <el-button type="primary" :loading="saving" @click="retryPending"
+      <el-button v-if="pending.kind !== 'credential_revoke' || canManageCredentials" type="primary" :loading="saving" @click="retryPending"
         >核对 / 重试原配置</el-button
       >
     </section>
@@ -83,9 +82,10 @@
                 row.state === "active" ? "启用" : "停用"
               }}</el-tag></template
             ></el-table-column
-          ><el-table-column v-if="canManageIssuers" label="操作" width="250" align="right" fixed="right"
+          ><el-table-column v-if="canViewIssuers" label="操作" width="310" align="right" fixed="right"
             ><template #default="{ row }"
-              ><el-button
+              ><el-button link :disabled="blocked" @click="organizationIssuer = row">组织模型访问</el-button
+              ><el-button v-if="canManageIssuers"
                 link
                 :disabled="blocked"
                 @click="controlIssuer(row, false)"
@@ -96,27 +96,31 @@
                 link
                 type="primary"
                 :disabled="blocked"
+                v-if="canManageIssuers"
                 @click="controlIssuer(row, true)"
                 >轮换凭证</el-button
-              ><el-button link type="danger" :disabled="blocked" @click="deleteResource('issuer', row)">删除</el-button></template
+              >
+              <el-button link type="primary" :disabled="blocked" @click="accountPlanPolicy?.show(row.id)">账户授权</el-button
+              ><el-button v-if="canManageIssuers" link type="danger" :disabled="blocked" @click="deleteResource('issuer', row)">删除</el-button></template
             ></el-table-column
           ><template #empty
             >还没有可信身份来源。新增后将专用凭证交给业务登录后端配置。</template
           ></el-table
         >
       </el-tab-pane>
-      <el-tab-pane label="账户与成员" name="accounts">
+      <el-tab-pane label="账户" name="accounts">
         <el-table :data="accounts" row-key="id"
           ><el-table-column label="账户" min-width="220"
             ><template #default="{ row }"
               ><el-button link type="primary" @click="openAccount(row)">{{
-                row.label
+                row.externalIdentity?.accountId ?? row.label
               }}</el-button>
-              <div class="muted mono">{{ row.id }}</div></template
+              <div v-if="row.externalIdentity" class="muted">来源 · <code>{{ row.externalIdentity.issuerId }}</code></div>
+              <div v-else class="muted mono">{{ row.id }}</div></template
             ></el-table-column
           ><el-table-column label="类型" width="140"
             ><template #default="{ row }">{{
-              row.kind === "organization" ? "组织共享" : "个人"
+              row.kind === "organization" ? "组织共享" : row.kind === "personal" ? "个人" : "业务账户"
             }}</template></el-table-column
           ><el-table-column label="状态" width="120"
             ><template #default="{ row }"
@@ -131,11 +135,11 @@
           ><el-table-column label="操作" width="195" align="right" fixed="right"
             ><template #default="{ row }"
               ><el-button link type="primary" @click="openAccount(row)"
-                >账户与成员</el-button
+                >账户详情</el-button
               ><el-button v-if="canWrite && row.state === 'archived'" link type="primary" :disabled="blocked" @click="restoreAccount(row)">恢复</el-button><el-button v-else-if="canWrite" link type="danger" :disabled="blocked" @click="deleteResource('account', row)">移除</el-button></template
             ></el-table-column
           ><template #empty
-            >{{ accountView === "archived" ? "暂无已移除账户。" : "还没有用量账户。请先让产品通过可信身份来源完成一次登录。" }}</template
+            >{{ accountView === "archived" ? "暂无已移除账户。" : "暂无用量账户。业务后端可在取得授权后按业务编号开通套餐。" }}</template
           ></el-table
         >
         <div v-if="cursor" class="more">
@@ -151,10 +155,11 @@
     <UsageDeletionPreview v-model="deletion.open.value" :label="deletion.label.value"
       :report="deletion.report.value" :loading="deletion.loading.value" :busy="blocked"
       :error="deletion.error.value" @refresh="deletion.refresh" @delete="confirmDeleteResource" />
+    <OrganizationModelAccess v-if="organizationIssuer" :issuer="organizationIssuer" :accounts="accounts" :services="services" :can-write="canManageIssuers && me.can('usage:adjust')" @close="organizationIssuer = null" />
     <el-drawer
       v-model="detailOpen"
-      :title="selected?.label || '账户与成员'"
-      size="min(780px,96vw)"
+      :title="selected?.externalIdentity?.accountId ?? selected?.label ?? '账户详情'"
+      :size="selected?.externalIdentity && canViewCredentials ? 'min(1040px,96vw)' : 'min(780px,96vw)'"
       @closed="openDeferredForm"
       ><div class="detail" v-loading="detailLoading">
         <el-alert
@@ -165,10 +170,11 @@
         /><template v-if="selected"
           ><div class="section-heading">
             <div>
-              <p class="mono muted">{{ selected.id }}</p>
+              <p v-if="selected.externalIdentity" class="muted">来源 · <code>{{ selected.externalIdentity.issuerId }}</code></p>
+              <p v-else class="mono muted">{{ selected.id }}</p>
               <p>
                 {{
-                  selected.kind === "organization" ? "组织共享账户" : "个人账户"
+                  selected.kind === "organization" ? "组织共享账户" : selected.kind === "personal" ? "个人账户" : "业务账户"
                 }}
                 · {{ selected.state === "archived" ? "已移除" : selected.state === "active" ? "可用" : "已停用" }}
               </p>
@@ -183,7 +189,13 @@
             >
             <el-button v-if="canWrite && selected.state === 'archived'" :disabled="blocked" @click="restoreAccount(selected)">恢复至账户列表</el-button>
           </div>
-          <div class="section-heading">
+          <template v-if="detailOpen && selected.externalIdentity && canViewCredentials">
+            <el-button v-if="canManageCredentials && pending?.kind === 'credential_revoke' && pending.path.startsWith(`${base}/accounts/${segment(selected.id)}/model-credentials/`)"
+              :loading="saving" @click="retryPending">核对 / 重试原撤销</el-button>
+            <AccountModelCredentials :key="selected.id" ref="accountCredentials" :account-id="selected.id"
+              :can-revoke="canManageCredentials" :busy="blocked" @revoke="revokeCredential" />
+          </template>
+          <div v-if="selected.kind" class="section-heading">
             <h3>账户成员 <UsageHelp title="账户成员与权限"><p>成员资格用于共享模型额度，业务权限仍由业务系统管理。停用账户会停止新请求，原有用量归属不变。</p></UsageHelp></h3>
             <el-button
               v-if="canWrite && selected.state !== 'archived' && selected.kind === 'organization'"
@@ -192,7 +204,7 @@
               >添加成员</el-button
             >
           </div>
-          <el-table :data="members" row-key="userId"
+          <el-table v-if="selected.kind" :data="members" row-key="userId"
             ><el-table-column
               prop="userId"
               label="AI 使用人标识"
@@ -216,7 +228,7 @@
               ></el-table-column
             ></el-table
           >
-          <p v-if="members.length >= 500" class="muted">
+          <p v-if="selected.kind && members.length >= 500" class="muted">
             当前显示前 500 位成员。
           </p></template
         >
@@ -264,7 +276,7 @@
                   service.state !== 'active'
                 " /></el-select></el-form-item
           ><el-form-item
-            ><template #label>服务端权限 <UsageHelp title="服务端权限"><p v-for="permission in permissions" :key="permission.value"><b>{{ permission.label }}</b>：{{ permission.description }}</p></UsageHelp></template
+            ><template #label>服务端权限 <UsageHelp title="服务端权限"><p>仅使用组织模型 Key 时可留空。后续在“组织模型访问”中按组织和接入服务授权并签发 Key。</p><p v-for="permission in permissions" :key="permission.value"><b>{{ permission.label }}</b>：{{ permission.description }}</p></UsageHelp></template
             ><el-checkbox-group v-model="form.permissions" class="permissions"
               ><el-checkbox
                 v-for="permission in permissions"
@@ -279,10 +291,10 @@
               >允许访问的组织账户（可选）
               <UsageHelp title="来源的账户范围"
                 ><p>
-                  来源只能管理自己的个人账户，或明确选中的组织账户；不会自动获得全部模型与账户。
+                  此名单用于原组织共享账户。按业务编号开通套餐的来源在“账户授权”中选择准发套餐和服务，无需逐个登记业务账户。
                 </p>
                 <p>
-                  组织账户白名单不代替成员资格，使用人仍需是有效成员。
+                  员工换票须有有效成员资格。组织系统调用还须单独授权该来源、组织和换票服务。
                 </p></UsageHelp
               ></template
             ><el-select
@@ -403,6 +415,7 @@
         </div></template
       >
     </el-drawer>
+    <AccountPlanPolicy v-if="canViewIssuers" ref="accountPlanPolicy" :can-write="canManageIssuers && me.can('usage:adjust')" :services="services" :permissions="permissions" @saved="load" />
 </template>
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
@@ -415,11 +428,15 @@ import { useMe } from "../store";
 import { kernelMountPath } from "../runtime-path";
 import UsageDeletionPreview from "../components/UsageDeletionPreview.vue";
 import { useUsageDeletion } from "../usage-deletion";
+import AccountModelCredentials from "../components/AccountModelCredentials.vue";
+import AccountPlanPolicy from "../components/AccountPlanPolicy.vue";
+import OrganizationModelAccess from "../components/OrganizationModelAccess.vue";
 import UsageHelp from "../components/UsageHelp.vue";
 interface Account {
   id: string;
+  externalIdentity?: { issuerId: string; accountId: string };
   label: string;
-  kind: "personal" | "organization";
+  kind: "personal" | "organization" | null;
   state: "active" | "suspended" | "archived";
   revision: number;
   createdAt: number;
@@ -443,19 +460,24 @@ interface Issuer {
   permissions: string[];
   accountIds: string[];
 }
+const organizationIssuer = ref<Issuer | null>(null);
 type FormKind = "issuer" | "account" | "member";
 interface Attempt {
   path: string;
   method: "POST" | "PUT" | "DELETE";
   body: Record<string, unknown>;
-  kind: FormKind | "issuer_control" | "account_control" | "member_control" | "issuer_delete" | "account_delete" | "account_restore";
+  kind: FormKind | "issuer_control" | "account_control" | "member_control" | "issuer_delete" | "account_delete" | "account_restore" | "credential_revoke";
 }
+const accountCredentials = ref<InstanceType<typeof AccountModelCredentials>>();
+const accountPlanPolicy = ref<InstanceType<typeof AccountPlanPolicy>>();
 const base = "/admin/api/usage",
   me = useMe(),
   route = useRoute();
 const canWrite = computed(() => me.can("usage:write")),
   canViewIssuers = computed(() => me.can("usage:issuers")),
-  canManageIssuers = computed(() => canWrite.value && canViewIssuers.value);
+  canManageIssuers = computed(() => canWrite.value && canViewIssuers.value),
+  canViewCredentials = computed(() => me.can("usage:read") && canViewIssuers.value),
+  canManageCredentials = computed(() => canViewCredentials.value && canWrite.value && me.can("usage:adjust"));
 const tab = ref(route.query.tab === "accounts" ? "accounts" : "issuers"),
   loading = ref(false),
   saving = ref(false),
@@ -502,10 +524,21 @@ const formTitle = computed(
 const credentialOpen = ref(false),
   credential = ref("");
 const permissions = [
+  { value: "accounts:grant", label: "按业务编号首次开通", description: "按来源的套餐模板范围为业务编号首次发放。" },
+  { value: "accounts:replace", label: "按业务编号更换套餐", description: "按当前修订更换本来源编号的套餐。" },
+  { value: "accounts:reset", label: "按业务编号重置额度", description: "恢复额度并保留原到期时间。" },
+  { value: "accounts:control", label: "按业务编号暂停或恢复", description: "调整本来源编号的套餐状态。" },
+  { value: "accounts:use", label: "按业务编号签发短票", description: "签发受限到业务编号的用量凭据。" },
+  { value: "accounts:keys", label: "管理账户模型 Key", description: "签发和撤销本来源业务账户的模型 Key。" },
   {
     value: "identity:exchange",
     label: "交换登录身份",
     description: "为已经登录的用户取得短期模型使用凭证。",
+  },
+  {
+    value: "organization:exchange",
+    label: "组织系统使用模型",
+    description: "允许已单独授权的组织系统使用本组织套餐，调用记录按组织系统归属。",
   },
   {
     value: "identity:revoke",
@@ -676,8 +709,6 @@ async function submit() {
       if (!canManageIssuers.value) throw new Error("USAGE_FORBIDDEN");
       if (!form.label.trim() || !form.serviceIds.length)
         throw new Error("请填写来源名称，并至少选择一个模型服务。");
-      if (!form.permissions.length)
-        throw new Error("请至少选择一项服务端权限。");
       if (
         form.permissions.includes("allowance:grant") &&
         !form.permissions.includes("entitlements:write")
@@ -775,13 +806,24 @@ async function restoreAccount(account: Account) {
       body: { request_key: crypto.randomUUID(), expected_revision: account.revision } });
   } catch (e) { error.value = message(e); }
 }
+async function revokeCredential(row: { id: string; revision: number; state: string }) {
+  const account = selected.value;
+  if (!account?.externalIdentity || !canManageCredentials.value || blocked.value || row.state === 'revoked') return;
+  if (!(await confirm(`撤销业务账户 ${account.externalIdentity.accountId} 的凭据 ${row.id}？撤销后该凭据无法发起新请求。`))) return;
+  if (account.id !== selected.value?.id || !canManageCredentials.value) return;
+  try {
+    await mutate({ kind: 'credential_revoke', method: 'POST',
+      path: `${base}/accounts/${segment(account.id)}/model-credentials/${segment(row.id)}/revoke`,
+      body: { request_key: crypto.randomUUID(), expected_revision: row.revision } });
+  } catch (e) { detailError.value = message(e); }
+}
 async function controlAccount() {
   const account = selected.value;
   if (
     !canWrite.value ||
     !account || account.state === "archived" ||
     !(await confirm(
-      "更新账户状态会影响全部成员的后续模型请求，不修改原用量归属或业务授权。",
+      "更新账户状态将影响使用该账户发起的后续模型请求。历史用量继续归入原账户。",
     ))
   )
     return;
@@ -854,6 +896,9 @@ function validAttempt(value: unknown): value is Attempt {
   const path = a.path;
   if (typeof path !== "string") return false;
   return (
+    (a.kind === "credential_revoke" && a.method === "POST" &&
+      /^\/admin\/api\/usage\/accounts\/[A-Za-z0-9_.:-]+\/model-credentials\/[a-zA-Z0-9-]+\/revoke$/.test(path) &&
+      typeof a.body.request_key === "string" && Number.isSafeInteger(a.body.expected_revision)) ||
     (a.kind === "issuer_delete" && a.method === "DELETE" && /^\/admin\/api\/usage\/issuers\/[A-Za-z0-9_.:%-]+$/.test(path)) ||
     (a.kind === "account_delete" && a.method === "DELETE" && /^\/admin\/api\/usage\/accounts\/[A-Za-z0-9_.:%-]+$/.test(path)) ||
     (a.kind === "issuer" &&
@@ -913,16 +958,29 @@ const definitive = new Set([
 async function retryPending() {
   if (!pending.value || saving.value) return;
   const attempt = pending.value;
+  if (attempt.kind === "credential_revoke" && !canManageCredentials.value) return;
   saving.value = true;
   error.value = "";
   try {
     const response = await api<{
+      state?: string; id?: string; revision?: number;
       credential?: string | null;
       created?: boolean;
     }>(attempt.path, {
       method: attempt.method,
       body: JSON.stringify(attempt.body),
     });
+    if (attempt.kind === "credential_revoke") {
+      if (response.state !== "revoked" || response.id !== attempt.path.split("/").at(-2) ||
+          response.revision !== Number(attempt.body.expected_revision) + 1) {
+        throw new Error("撤销回执与原请求不符，请重试核对。");
+      }
+      await clearPending();
+      detailError.value = "";
+      ElMessage.success("凭据已撤销。");
+      await accountCredentials.value?.refresh();
+      return;
+    }
     await clearPending();
     const wasFormOpen = formOpen.value;
     if (typeof response.credential === "string") {
@@ -956,6 +1014,7 @@ async function retryPending() {
           "来源修订已变化，无法恢复上次生成的凭证。已刷新当前来源，请重新轮换并安全保存新凭证。";
       await load();
       if (detailOpen.value) await loadDetail();
+      if (attempt.kind === "credential_revoke") await accountCredentials.value?.refresh();
     }
     if (attempt.kind.endsWith("_delete") && deletion.open.value) {
       await deletion.refresh();

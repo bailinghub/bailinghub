@@ -11,6 +11,14 @@ It provides:
 - OpenAPI tool spec builder
 - a lightweight HubClient for `/run`, `/jobs/{id}`, and `/send`
 
+## Installation
+
+Get the [Core v0.12.0 source](https://github.com/bailinghub/bailinghub/tree/v0.12.0/sdk/dotnet). From your .NET 8 application project, add a reference to the SDK project in that checkout.
+
+```bash
+dotnet add reference ../bailinghub-v0.12.0/sdk/dotnet/Bailing.Connect/Bailing.Connect.csproj
+```
+
 ## Run Example
 
 ```bash
@@ -22,6 +30,17 @@ dotnet run --project sdk/dotnet/examples/BuildSpec/BuildSpec.csproj
 ```csharp
 var ticket = BailingConnect.SignTicket("client-token", tenantId + ":" + userId);
 ```
+
+### Usage-plan chat
+
+The host backend calls `POST /usage/v2/model-tickets` with its authorized billing `account_id`, the visitor’s stable `actor_ref` and an issuance `request_key`. Sign the resulting model ticket receipt for the web widget.
+
+```csharp
+// receipt is the response as JsonElement.
+var ticket = BailingConnect.SignAccountTicket(clientToken, entryKey, receipt);
+```
+
+Return the widget ticket and a stable context key to the browser. The issuer credential, entry signing secret and model bearer stay on the backend. [Widget billing contract](../../docs/CHAT_ENTRY_BILLING.md)
 
 ## Verify Tool Call
 

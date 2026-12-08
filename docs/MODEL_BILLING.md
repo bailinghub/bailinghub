@@ -1,5 +1,9 @@
 # 模型服务与套餐计费
 
+业务后端可直接按自己的编号开通套餐，包括首次登录之前开通、多人共用额度或设备独立调用。[业务账户套餐接入](EXTERNAL_BILLING_ACCOUNTS.md)
+
+无人值守系统可按组织套餐调用对话模型。[组织系统访问、鉴权和恢复](ORGANIZATION_MODEL_ACCESS.md)
+
 本模块为可选的微型模型计费网关，从 Core 0.9.0 提供。[English](MODEL_BILLING.en.md)。管理员添加模型连接、选择参考价格，创建套餐并开通给账户；本地智能体继续决定如何思考、搜索工具、生成图片及执行业务动作。中枢不接管客户端编排，也不按用户轮次或任务步数扣费。
 
 ## 一个套餐，一份额度
@@ -39,6 +43,8 @@
 
 ## 客户端接口
 
+按业务编号计费的模型工具使用 v2 目录、执行接口和原单查询。宿主用当前账户凭据发现工具，在对话模型给出调用后执行。[业务账户模型工具接入](EXTERNAL_BILLING_ACCOUNTS.md)
+
 `GET /usage/v1/capabilities` 的 `model_gateway.supported=true` 为接入入口，schema 为 `bailing.model-gateway.v1`，`billing_unit=USD`、`orchestration=host`、`turn_required=false`。
 
 对话模型可显式分开默认输出预算和服务上限，并声明实际供应商参数及是否包含思考；旧服务不会自动迁移。配置、目录字段、拒绝回执及原请求恢复边界见[模型输出预算契约](MODEL_OUTPUT_BUDGET.md)。
@@ -62,7 +68,7 @@
 
 可信业务后端使用原身份交换接口。`model_access: token_gateway` 是套餐范围凭证的身份标记，不是旧 Token 额度模式；`service` 仍严格限制单个模型。身份、原业务授权、固定会话范围、审批和业务调用归档独立存在，不因套餐扩大授权。
 
-后台接口统一 `/admin/api/usage/billing/`；业务后端可使用 `/usage/v1/external/billing/plans` 及 `/accounts/{id}/summary|grant|control`，沿用来源所有权、权限和幂等开通规则。
+后台接口统一 `/admin/api/usage/billing/`；业务后端可使用 `/usage/v1/external/billing/plans` 及 `/accounts/{id}/summary|grant|control|reset`，沿用来源所有权、权限和幂等开通规则。 管理端可按账户委托下游重置或更换中枢持有的套餐。来源授权、SDK 调用和错误回执见[下游套餐发放与委托](ISSUER_BILLING_DELEGATION.md)。
 
 ## 安装边界
 

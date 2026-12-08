@@ -731,3 +731,19 @@ test('llmAdapter: 初始语义检索不可用时首轮立即退回目录与 find
     true,
   );
 });
+
+test('billed adapter rejects unsupported media and missing worker binding without a model dispatch', async () => {
+  let dispatched = 0;
+  const ctx = baseCtx();
+  ctx.metadata = { chat_billing: {} };
+  ctx.chatBilling = { serviceId: 'synthetic', promptTime: '2026-01-01T00:00:00Z',
+    async complete() { dispatched++; throw Error('unexpected billed model'); } };
+  await withFetchImplementation(async () => { dispatched++; throw Error('unexpected direct provider'); }, async () => {
+    for (const media of [{ userImages: ['https://image.invalid/a.jpg'] }, { userAudio: ['https://audio.invalid/a.wav'] },
+      { userFiles: [{ url: 'https://file.invalid/doc', name: 'example' }] }]) {
+      assert.equal((await llmAdapter.run({ ...ctx, ...media })).error, 'USAGE_UNSUPPORTED_INPUT');
+    }
+    assert.equal((await llmAdapter.run({ ...ctx, chatBilling: undefined })).error, 'USAGE_ACCOUNT_FORBIDDEN');
+  });
+  assert.equal(dispatched, 0);
+});

@@ -107,7 +107,7 @@ export async function handlePrivateHttpFor(deps: PrivateHttpDeps, req: IncomingM
   const method = req.method ?? 'GET';
 
   // Usage credentials are independent of admin, business Client Token and Agent authorization.
-  if (await handleUsageApiFor({ usage: deps.configStore?.usage ?? null }, req, res, url)) return;
+  if (await handleUsageApiFor({ usage: deps.configStore?.usage ?? null, chatEntries: deps.configStore?.chatEntries }, req, res, url)) return;
   if (await handleModelGatewayApiFor({ usage: deps.configStore?.usage ?? null, cfg: deps.cfg,
     credentials: deps.configStore?.credentials, isPaused: deps.isPaused }, req, res, url)) return;
 
