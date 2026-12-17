@@ -12,7 +12,7 @@ For the current integration contract, use:
 
 ## Recording Rules
 
-Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.12.0.en.md).
+Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.12.1.en.md).
 
 Each public version should describe:
 
@@ -21,6 +21,11 @@ Each public version should describe:
 - database schema changes;
 - validation commands;
 - related docs.
+
+## v0.12.1 - Console development server security update
+
+- Update the console's development dependency Vite to 6.4.6 to address [GHSA-p4f5-76q4-ffq7](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7). Refresh the dependencies and restart any running development server.
+- Upgrading from v0.12.0 requires no new database migrations, API changes or SDK updates. [Release notes](RELEASE_NOTES_v0.12.1.en.md) · [Upgrade and SDK downloads](UPGRADE_v0.12.1.en.md)
 
 ## v0.12.0 - Business account plans and metered model access
 

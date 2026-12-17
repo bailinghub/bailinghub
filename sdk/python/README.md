@@ -5,10 +5,10 @@
 ## 安装
 
 ```bash
-python3 -m pip install "bailing-connect @ git+https://github.com/bailinghub/bailinghub.git@v0.12.0#subdirectory=sdk/python"
+python3 -m pip install "bailing-connect @ git+https://github.com/bailinghub/bailinghub.git@v0.12.1#subdirectory=sdk/python"
 ```
 
-也可以从 v0.12.0 源码根目录运行 `python3 -m pip install ./sdk/python`。安装完成后用 `from bailing_connect import sign_account_ticket` 导入网页签票函数。
+也可以从 v0.12.1 源码根目录运行 `python3 -m pip install ./sdk/python`。安装完成后用 `from bailing_connect import sign_account_ticket` 导入网页签票函数。
 
 在 Core 源码根目录运行示例
 

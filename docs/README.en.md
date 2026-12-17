@@ -6,8 +6,8 @@ This directory contains public documentation for the open-source BailingHub proj
 
 | Document | Purpose |
 |---|---|
-| [Release notes](RELEASE_NOTES_v0.12.0.en.md) · [Chinese](RELEASE_NOTES_v0.12.0.md) | Open and use model plans from your application. |
-| [Upgrade guide](UPGRADE_v0.12.0.en.md) · [Chinese](UPGRADE_v0.12.0.md) | Migrate 069–075, check existing accounts, install the business SDK and plan recovery. |
+| [Release notes](RELEASE_NOTES_v0.12.1.en.md) · [Chinese](RELEASE_NOTES_v0.12.1.md) | Console development server security update. |
+| [Upgrade guide](UPGRADE_v0.12.1.en.md) · [Chinese](UPGRADE_v0.12.1.md) | Update Vite, verify the console and download SDKs. |
 | [Business account billing](EXTERNAL_BILLING_ACCOUNTS.en.md) | Authorized plans, keys, model tools, settlement and recovery. |
 | [Embedded chat billing](CHAT_ENTRY_BILLING.en.md) | Charge each visit to its signed account and manage ticket versions. |
 | [Organization model access](ORGANIZATION_MODEL_ACCESS.en.md) | Service keys and sessions for existing v1 accounts. |

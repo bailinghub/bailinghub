@@ -121,6 +121,8 @@ const englishCompanions = {
   'docs/UPGRADE_v0.11.1.md': 'docs/UPGRADE_v0.11.1.en.md',
   'docs/RELEASE_NOTES_v0.12.0.md': 'docs/RELEASE_NOTES_v0.12.0.en.md',
   'docs/UPGRADE_v0.12.0.md': 'docs/UPGRADE_v0.12.0.en.md',
+  'docs/RELEASE_NOTES_v0.12.1.md': 'docs/RELEASE_NOTES_v0.12.1.en.md',
+  'docs/UPGRADE_v0.12.1.md': 'docs/UPGRADE_v0.12.1.en.md',
   'docs/EXTERNAL_BILLING_ACCOUNTS.md': 'docs/EXTERNAL_BILLING_ACCOUNTS.en.md',
   'docs/ORGANIZATION_MODEL_ACCESS.md': 'docs/ORGANIZATION_MODEL_ACCESS.en.md',
   'docs/CHAT_ENTRY_BILLING.md': 'docs/CHAT_ENTRY_BILLING.en.md',

@@ -29,11 +29,11 @@ You choose which business APIs become available. BailingHub connects the convers
   <img src="assets/readme-product-overview.en.svg" width="100%" alt="BailingHub connects conversational entry points to governed business capabilities while the business system remains the authority">
 </picture>
 
-## v0.12.0 · Manage model plans from your application
+## v0.12.1 · Console development server security update
 
-Your backend can provision a plan by business account reference before the account holder's first login. Read permitted templates and management actions, then use a short ticket or scoped key to charge model calls to that account. One chat entry can follow the billing account signed by the host on each visit.
+The console now builds with Vite 6.4.6. If you develop the console from source, reinstall its dependencies and restart the development server. Upgrading from v0.12.0 requires no new migrations or business SDK updates.
 
-[Release notes](docs/RELEASE_NOTES_v0.12.0.en.md) · [Upgrade and SDK downloads](docs/UPGRADE_v0.12.0.en.md) · [Previous release](docs/RELEASE_NOTES_v0.11.1.en.md)
+[Release notes](docs/RELEASE_NOTES_v0.12.1.en.md) · [Upgrade and SDK downloads](docs/UPGRADE_v0.12.1.en.md) · [Previous release](docs/RELEASE_NOTES_v0.12.0.en.md)
 
 ## Operate the System by Conversation
 
@@ -123,7 +123,7 @@ To explore before installing, use the [online experience](https://trial.bailingh
 To run the complete disposable loop locally:
 
 ```bash
-git clone --branch v0.12.0 --depth 1 https://github.com/bailinghub/bailinghub.git
+git clone --branch v0.12.1 --depth 1 https://github.com/bailinghub/bailinghub.git
 cd bailinghub
 export BAILING_TOKEN="${BAILING_TOKEN:-$(openssl rand -hex 32)}"
 docker compose up --build
@@ -212,7 +212,7 @@ Run separate BailingHub deployments for mutually isolated organizations. A `clie
 - [HTTP Contract](docs/CONTRACT.en.md) — stable network and identity boundaries.
 - [Architecture](docs/ARCHITECTURE.en.md) — runtime layers and dependency direction.
 - [English Documentation Map](docs/README.en.md) — the complete public documentation index.
-- [Changelog](docs/CHANGELOG.en.md) and [v0.12.0](docs/RELEASE_NOTES_v0.12.0.en.md) — current release changes and upgrade notes.
+- [Changelog](docs/CHANGELOG.en.md) and [v0.12.1](docs/RELEASE_NOTES_v0.12.1.en.md) — current release changes and upgrade notes.
 
 ## Feedback and Ecosystem
 
