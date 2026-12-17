@@ -8,8 +8,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [版本说明](RELEASE_NOTES_v0.12.0.md) · [English](RELEASE_NOTES_v0.12.0.en.md) | 业务系统按账户开通和使用模型套餐。 |
-| [升级指南](UPGRADE_v0.12.0.md) · [English](UPGRADE_v0.12.0.en.md) | 069–075 迁移、存量账户核对、SDK 下载与回退。 |
+| [版本说明](RELEASE_NOTES_v0.12.1.md) · [English](RELEASE_NOTES_v0.12.1.en.md) | 控制台开发服务器安全更新。 |
+| [升级指南](UPGRADE_v0.12.1.md) · [English](UPGRADE_v0.12.1.en.md) | 更新 Vite、验证控制台及下载 SDK。 |
 | [业务账户套餐](EXTERNAL_BILLING_ACCOUNTS.md) · [English](EXTERNAL_BILLING_ACCOUNTS.en.md) | 模板授权、凭据、模型工具、结算与查单。 |
 | [嵌入式聊天计费](CHAT_ENTRY_BILLING.md) · [English](CHAT_ENTRY_BILLING.en.md) | 网页按签名账户计费和票据版本。 |
 | [组织模型访问](ORGANIZATION_MODEL_ACCESS.md) · [English](ORGANIZATION_MODEL_ACCESS.en.md) | 既有 v1 账户的服务 Key 和短票。 |

@@ -6,10 +6,10 @@
 
 ## 安装
 
-从 Core v0.12.0 的发行附件下载并解压。可在同一发行页下载 `SHA256SUMS.txt` 核对归档。
+从 Core v0.12.1 的发行附件下载并解压。可在同一发行页下载 `SHA256SUMS.txt` 核对归档。
 
 ```bash
-curl -fLO https://github.com/bailinghub/bailinghub/releases/download/v0.12.0/bailing-connect-php7.tgz
+curl -fLO https://github.com/bailinghub/bailinghub/releases/download/v0.12.1/bailing-connect-php7.tgz
 tar -xzf bailing-connect-php7.tgz
 ```
 
@@ -243,7 +243,7 @@ $revoked = $agentAuth->revokeAuthorization($authorizationId);
 快照。`session` 缺失/null 不可猜测；`active` 不保证业务账号仍有权限，过期按 refresh 生命周期判断。
 撤销同一授权可幂等重试，503/超时或 consumed 映射缺失的 404 不代表成功。后端先确认管理权限，
 再调用这些方法；Client Token 不进入浏览器。完整字段见
-[Agent Auth v1](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/AGENT_AUTH_API.md)。
+[Agent Auth v1](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/AGENT_AUTH_API.md)。
 
 ### 授权后显示业务名称
 
@@ -258,7 +258,7 @@ $session = $agentAuth->updateSubjectDisplay($sessionId, null);
 
 名称由业务后端从真实记录读取，不参与身份或权限判断；更新只允许当前接入方自己的有效会话。
 旧授权没有名称时显示待同步，不需要重新登录或重建连接。详见
-[授权名称与三方职责](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/AGENT_SUBJECT_DISPLAY.md)。
+[授权名称与三方职责](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/AGENT_SUBJECT_DISPLAY.md)。
 
 ## 范例
 
@@ -267,7 +267,7 @@ $session = $agentAuth->updateSubjectDisplay($sessionId, null);
 
 ## 按业务账户管理套餐
 
-服务端使用来源凭据创建 `Bailing\Connect\UsageClient`。用 `listAccountPlans()` 读取获准模板，保存业务订单的 `request_key`、`account_id` 和所选 `plan_id` 后调用 `grantAccountPlan($input)`。用 `getAccountPlanSummary($accountId)` 查看当前权益。重置和更换分别使用 `resetAccountAllowance($input)` 和 `replaceAccountPlan($input)`，提交当前发放的 `expected_revision`。回包丢失时复用原键和原参数。[v2 账户与模型访问契约](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/EXTERNAL_BILLING_ACCOUNTS.md)
+服务端使用来源凭据创建 `Bailing\Connect\UsageClient`。用 `listAccountPlans()` 读取获准模板，保存业务订单的 `request_key`、`account_id` 和所选 `plan_id` 后调用 `grantAccountPlan($input)`。用 `getAccountPlanSummary($accountId)` 查看当前权益。重置和更换分别使用 `resetAccountAllowance($input)` 和 `replaceAccountPlan($input)`，提交当前发放的 `expected_revision`。回包丢失时复用原键和原参数。[v2 账户与模型访问契约](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/EXTERNAL_BILLING_ACCOUNTS.md)
 
 ## v1 身份换票与套餐管理
 
@@ -285,7 +285,7 @@ $session = $agentAuth->updateSubjectDisplay($sessionId, null);
 
 管理写入不会自动重试。`outcome=unknown` 表示结果未确认，不代表执行失败；回包丢失时沿已保存的原键、原参数核对或重发，不能换新键重复发放/重置，也不能重新计算 `expected_revision`。旧版中枢未提供重置入口时会返回 `USAGE_UNSUPPORTED`，SDK 不降级为开通新套餐。异常只包含脱敏错误码、`outcome`、`requestKey` 和安全反馈。`revokeUser` 按原 tenant/subject/generation 幂等停用，不需要 request_key。
 
-完整契约见 [模型服务与套餐计费](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/MODEL_BILLING.md)。安装业务 SDK 本身不接管本地模型流量；客户端接入模型请求/流式入口后才会计量。
+完整契约见 [模型服务与套餐计费](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/MODEL_BILLING.md)。安装业务 SDK 本身不接管本地模型流量；客户端接入模型请求/流式入口后才会计量。
 
 
 示例将准备和发送分开：先调用 `prepareBillingPlan` 并持久化 `grantInput`，再调用 `applyBillingPlan`；回包不确定时沿用已保存的输入，不能重新计算修订。重置使用同样的两阶段方式：`prepareBillingReset` 生成并持久化 `resetInput`，`applyBillingReset` 只发送已保存的输入。服务端开通和重置示例见 [examples/billing.php](examples/billing.php)。
@@ -299,7 +299,7 @@ $session = $agentAuth->updateSubjectDisplay($sessionId, null);
 $ticket = Ticket::signAccountTicket($clientToken, $entryKey, $receipt);
 ```
 
-网页通过 `getSession` 取得签好的短票和稳定的 `contextKey`。来源凭据、入口签发密钥和模型 bearer 保存在服务端。[账户签票与切换流程](https://github.com/bailinghub/bailinghub/blob/v0.12.0/docs/CHAT_ENTRY_BILLING.md)
+网页通过 `getSession` 取得签好的短票和稳定的 `contextKey`。来源凭据、入口签发密钥和模型 bearer 保存在服务端。[账户签票与切换流程](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/CHAT_ENTRY_BILLING.md)
 
 ## 组织服务模型调用
 
