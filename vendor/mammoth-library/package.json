@@ -1,8 +1,8 @@
 {
   "name": "@bailinghub/mammoth-library",
-  "version": "1.12.0-bailinghub.1",
+  "version": "1.12.3-bailinghub.1",
   "author": "Michael Williamson <mike@zwobble.org>",
-  "description": "BailingHub library-only distribution of Mammoth 1.12.0; no command-line interface",
+  "description": "BailingHub library-only distribution of Mammoth 1.12.3; no command-line interface",
   "keywords": [
     "docx",
     "html",

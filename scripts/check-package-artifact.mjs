@@ -57,7 +57,7 @@ const requiredFiles = [
   'demo/business/server.mjs',
   'web/console/index.html',
   'web/widget/widget.js',
-  'vendor/bailinghub-mammoth-library-1.12.0-bailinghub.1.tgz',
+  'vendor/bailinghub-mammoth-library-1.12.3-bailinghub.1.tgz',
   'vendor/mammoth-library/LICENSE',
   'vendor/mammoth-library/SOURCE.json',
 ];

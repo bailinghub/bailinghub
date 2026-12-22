@@ -50,7 +50,7 @@ test('registry failures cannot become a clean upstream audit', async () => {
   await assert.rejects(auditUpstream(async () => { throw new Error('offline'); }), /offline/);
   await assert.rejects(auditUpstream(async () => ({ ok: true, json: async () => { throw new Error('invalid JSON'); } })), /invalid JSON/);
   const result = await auditUpstream(async (_url, options) => {
-    assert.deepEqual(JSON.parse(options.body), { mammoth: ['1.12.0'] });
+    assert.deepEqual(JSON.parse(options.body), { mammoth: ['1.12.3'] });
     return { ok: true, json: async () => ({ mammoth: [{ id: 9 }] }) };
   });
   assert.equal(result.pass, false);
