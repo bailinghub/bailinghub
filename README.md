@@ -27,11 +27,11 @@
 
 在线体验环境只用于了解产品和配置方式。请勿上传生产凭据、敏感数据或接入真实业务；正式使用请自行部署开源版。
 
-## v0.12.1 · 控制台开发服务器安全更新
+## v0.12.2 · DOCX 解析与 MySQL 驱动安全更新
 
-控制台构建工具 Vite 已升级至 6.4.6。使用源码开发后台时，请重新安装开发依赖并重启开发服务器。从 v0.12.0 升级无需新增数据库迁移或更新业务 SDK。
+Core 和控制台的 DOCX 解析库升级至 Mammoth 1.12.3，Core 的 MySQL 驱动升级至 mysql2 3.27.0。从 v0.12.1 升级无需新增数据库迁移或更新业务 SDK。
 
-[版本说明](docs/RELEASE_NOTES_v0.12.1.md) · [升级与 SDK 下载](docs/UPGRADE_v0.12.1.md) · [上一版本](docs/RELEASE_NOTES_v0.12.0.md)
+[版本说明](docs/RELEASE_NOTES_v0.12.2.md) · [升级与 SDK 下载](docs/UPGRADE_v0.12.2.md) · [上一版本](docs/RELEASE_NOTES_v0.12.1.md)
 
 ## 适合哪些团队
 
@@ -113,7 +113,7 @@
 在本机启动中枢、MySQL、Demo 业务系统、工具源、路由和接入方：
 
 ```bash
-git clone --branch v0.12.1 --depth 1 https://github.com/bailinghub/bailinghub.git
+git clone --branch v0.12.2 --depth 1 https://github.com/bailinghub/bailinghub.git
 cd bailinghub
 export BAILING_TOKEN="${BAILING_TOKEN:-$(openssl rand -hex 32)}"
 docker compose up --build
@@ -197,7 +197,7 @@ BailingHub Core 是独立服务，只通过稳定网络契约与业务系统协�
 | 集中开启本地智能体与工具 | [四步配置指南](docs/LOCAL_AGENT_SETUP.md) · [系统说明](docs/AGENT_SYSTEM_INFO.md) |
 | 查 API 与边界契约 | [HTTP 契约](docs/CONTRACT.md) · [Client API](docs/CLIENT_API.md) |
 | 理解架构与长期取舍 | [架构](docs/ARCHITECTURE.md) · [项目愿景](VISION.md) |
-| 查看版本变化 | [CHANGELOG](docs/CHANGELOG.md) · [v0.12.1](docs/RELEASE_NOTES_v0.12.1.md) |
+| 查看版本变化 | [CHANGELOG](docs/CHANGELOG.md) · [v0.12.2](docs/RELEASE_NOTES_v0.12.2.md) |
 
 完整中英文文档地图见 [docs/README.md](docs/README.md)。公共 API、SDK、Schema、Docker Demo 与代码标识保持语言中立。
 

@@ -13,11 +13,11 @@ It provides:
 
 ## Installation
 
-Use Go 1.21 or later. Keep a checkout of [Core v0.12.1](https://github.com/bailinghub/bailinghub/tree/v0.12.1/sdk/go) next to your application. Run these commands in the application module and import `github.com/bailinghub/bailinghub/sdk/go/bailingconnect`.
+Use Go 1.21 or later. Keep a checkout of [Core v0.12.2](https://github.com/bailinghub/bailinghub/tree/v0.12.2/sdk/go) next to your application. Run these commands in the application module and import `github.com/bailinghub/bailinghub/sdk/go/bailingconnect`.
 
 ```bash
-git clone --depth 1 --branch v0.12.1 https://github.com/bailinghub/bailinghub.git ../bailinghub-v0.12.1
-go mod edit -replace github.com/bailinghub/bailinghub/sdk/go=../bailinghub-v0.12.1/sdk/go
+git clone --depth 1 --branch v0.12.2 https://github.com/bailinghub/bailinghub.git ../bailinghub-v0.12.2
+go mod edit -replace github.com/bailinghub/bailinghub/sdk/go=../bailinghub-v0.12.2/sdk/go
 go get github.com/bailinghub/bailinghub/sdk/go/bailingconnect@v0.0.0
 ```
 

@@ -12,7 +12,7 @@ For the current integration contract, use:
 
 ## Recording Rules
 
-Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.12.1.en.md).
+Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.12.2.en.md).
 
 Each public version should describe:
 
@@ -21,6 +21,13 @@ Each public version should describe:
 - database schema changes;
 - validation commands;
 - related docs.
+
+## v0.12.2 - DOCX parser and MySQL driver security updates
+
+- [Mammoth](https://github.com/advisories/GHSA-fp33-4hh4-xjj5) moves from 1.12.0 to 1.12.3 to address a regular expression denial of service in DOCX style map parsing. This updates the library used for server text extraction and console knowledge base imports.
+- [mysql2](https://github.com/advisories/GHSA-f763-mv98-7rv9) moves from 3.24.3 to 3.27.0 in the lockfile. The direct dependency now also requires at least 3.27.0. The advisory concerns client-side parameter escaping under MySQL's `NO_BACKSLASH_ESCAPES` mode.
+
+Upgrading from v0.12.1 requires no new database migrations, API changes, billing configuration changes or SDK updates. Refresh the server dependencies and replace the built console assets together. [Release notes](RELEASE_NOTES_v0.12.2.en.md) · [Upgrade and SDK downloads](UPGRADE_v0.12.2.en.md)
 
 ## v0.12.1 - Console development server security update
 
