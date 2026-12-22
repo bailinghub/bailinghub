@@ -7,13 +7,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 export const upstream = Object.freeze({
-  name: 'mammoth', version: '1.12.0',
-  tarball: 'https://registry.npmjs.org/mammoth/-/mammoth-1.12.0.tgz',
-  integrity: 'sha512-cwnK1RIcRdDMi2HRx2EXGYlxqIEh0Oo3bLhorgnsVJi2UkbX1+jKxuBNR9PC5+JaX7EkmJxFPmo6mjLpqShI2w==',
+  name: 'mammoth', version: '1.12.3',
+  tarball: 'https://registry.npmjs.org/mammoth/-/mammoth-1.12.3.tgz',
+  integrity: 'sha512-kkv2MrSFk3f/w3uLsz4FG/91LdWp2j+qmp7AjG2v7w2xgX5YDxiaFlaWourXrXtyUR6335+9guyIlPBnhHLvKw==',
 });
 const root = fileURLToPath(new URL('../', import.meta.url));
 const vendor = 'vendor/mammoth-library';
-const archiveName = 'bailinghub-mammoth-library-1.12.0-bailinghub.1.tgz';
+const archiveName = 'bailinghub-mammoth-library-1.12.3-bailinghub.1.tgz';
 const distributionPath = 'vendor/mammoth-library-distribution.json';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const jsonText = value => `${JSON.stringify(value, null, 2)}\n`;
@@ -46,8 +46,8 @@ function checkArchive(directory, archive) {
 export function libraryManifest(original) {
   const manifest = structuredClone(original);
   Object.assign(manifest, {
-    name: '@bailinghub/mammoth-library', version: '1.12.0-bailinghub.1', private: true,
-    description: 'BailingHub library-only distribution of Mammoth 1.12.0; no command-line interface',
+    name: '@bailinghub/mammoth-library', version: '1.12.3-bailinghub.1', private: true,
+    description: 'BailingHub library-only distribution of Mammoth 1.12.3; no command-line interface',
   });
   for (const key of ['bin', 'scripts', 'devDependencies', 'volta']) delete manifest[key];
   delete manifest.dependencies.argparse;
@@ -78,7 +78,7 @@ export function checkVendor(base = root) {
     const lock = JSON.parse(readFileSync(join(base, file), 'utf8'));
     const entry = lock.packages?.['node_modules/mammoth'];
     assert.equal(entry?.name, '@bailinghub/mammoth-library', `${file}: unexpected DOCX package`);
-    assert.equal(entry?.version, '1.12.0-bailinghub.1', `${file}: unexpected DOCX version`);
+    assert.equal(entry?.version, '1.12.3-bailinghub.1', `${file}: unexpected DOCX version`);
     assert.equal(entry?.resolved, manifest.dependencies.mammoth, `${file}: unexpected DOCX source`);
     assert.equal(entry?.integrity, archiveIntegrity, `${file}: DOCX archive integrity mismatch`);
   }

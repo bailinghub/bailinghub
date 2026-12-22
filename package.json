@@ -124,8 +124,8 @@
     "sdk:artifacts:check": "node --test scripts/check-php-sdk-artifacts.test.mjs && node scripts/check-php-sdk-artifacts.mjs"
   },
   "dependencies": {
-    "mammoth": "file:vendor/bailinghub-mammoth-library-1.12.0-bailinghub.1.tgz",
-    "mysql2": "^3.11.4",
+    "mammoth": "file:vendor/bailinghub-mammoth-library-1.12.3-bailinghub.1.tgz",
+    "mysql2": "^3.27.0",
     "pdfjs-dist": "^6.2.108",
     "tsx": "^4.19.2",
     "yaml": "^2.9.0"

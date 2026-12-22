@@ -27,7 +27,7 @@ The package license texts and copyright notices remain in the installed package 
 | Console | [@babel/helper-validator-identifier](https://www.npmjs.com/package/@babel/helper-validator-identifier) | 7.29.7 | MIT | runtime |
 | Console | [@babel/parser](https://www.npmjs.com/package/@babel/parser) | 7.29.9 | MIT | runtime |
 | Console | [@babel/types](https://www.npmjs.com/package/@babel/types) | 7.29.8 | MIT | runtime |
-| Console | [@bailinghub/mammoth-library](vendor/mammoth-library/LICENSE) | 1.12.0-bailinghub.1 | BSD-2-Clause | runtime |
+| Console | [@bailinghub/mammoth-library](vendor/mammoth-library/LICENSE) | 1.12.3-bailinghub.1 | BSD-2-Clause | runtime |
 | Console | [@ctrl/tinycolor](https://www.npmjs.com/package/@ctrl/tinycolor) | 4.2.0 | MIT | runtime |
 | Console | [@element-plus/icons-vue](https://www.npmjs.com/package/@element-plus/icons-vue) | 2.3.2 | MIT | runtime |
 | Console | [@esbuild/aix-ppc64](https://www.npmjs.com/package/@esbuild/aix-ppc64) | 0.25.12 | MIT | build/test |
@@ -158,7 +158,7 @@ The package license texts and copyright notices remain in the installed package 
 | Console | [vue-demi](https://www.npmjs.com/package/vue-demi) | 0.14.10 | MIT | runtime |
 | Console | [vue-router](https://www.npmjs.com/package/vue-router) | 4.6.4 | MIT | runtime |
 | Console | [xmlbuilder](https://www.npmjs.com/package/xmlbuilder) | 10.1.1 | MIT | runtime |
-| Hub | [@bailinghub/mammoth-library](vendor/mammoth-library/LICENSE) | 1.12.0-bailinghub.1 | BSD-2-Clause | runtime |
+| Hub | [@bailinghub/mammoth-library](vendor/mammoth-library/LICENSE) | 1.12.3-bailinghub.1 | BSD-2-Clause | runtime |
 | Hub | [@esbuild/aix-ppc64](https://www.npmjs.com/package/@esbuild/aix-ppc64) | 0.28.1 | MIT | runtime |
 | Hub | [@esbuild/android-arm](https://www.npmjs.com/package/@esbuild/android-arm) | 0.28.1 | MIT | runtime |
 | Hub | [@esbuild/android-arm64](https://www.npmjs.com/package/@esbuild/android-arm64) | 0.28.1 | MIT | runtime |
@@ -223,9 +223,8 @@ The package license texts and copyright notices remain in the installed package 
 | Hub | [lie](https://www.npmjs.com/package/lie) | 3.3.0 | MIT | runtime |
 | Hub | [long](https://www.npmjs.com/package/long) | 5.3.2 | Apache-2.0 | runtime |
 | Hub | [lop](https://www.npmjs.com/package/lop) | 0.4.2 | BSD-2-Clause | runtime |
-| Hub | [lru.min](https://www.npmjs.com/package/lru.min) | 1.1.4 | MIT | runtime |
-| Hub | [mysql2](https://www.npmjs.com/package/mysql2) | 3.24.3 | MIT | runtime |
-| Hub | [named-placeholders](https://www.npmjs.com/package/named-placeholders) | 1.1.6 | MIT | runtime |
+| Hub | [lru.min](https://www.npmjs.com/package/lru.min) | 1.1.5 | MIT | runtime |
+| Hub | [mysql2](https://www.npmjs.com/package/mysql2) | 3.27.0 | MIT | runtime |
 | Hub | [option](https://www.npmjs.com/package/option) | 0.2.4 | BSD-2-Clause | runtime |
 | Hub | [pako](https://www.npmjs.com/package/pako) | 1.0.11 | (MIT AND Zlib) | runtime |
 | Hub | [path-is-absolute](https://www.npmjs.com/package/path-is-absolute) | 1.0.1 | MIT | runtime |
@@ -238,7 +237,7 @@ The package license texts and copyright notices remain in the installed package 
 | Hub | [safe-buffer](https://www.npmjs.com/package/safe-buffer) | 5.1.2 | MIT | runtime |
 | Hub | [safer-buffer](https://www.npmjs.com/package/safer-buffer) | 2.1.2 | MIT | runtime |
 | Hub | [setimmediate](https://www.npmjs.com/package/setimmediate) | 1.0.5 | MIT | runtime |
-| Hub | [sql-escaper](https://www.npmjs.com/package/sql-escaper) | 1.5.1 | MIT | runtime |
+| Hub | [sql-escaper](https://www.npmjs.com/package/sql-escaper) | 1.10.5 | MIT | runtime |
 | Hub | [string_decoder](https://www.npmjs.com/package/string_decoder) | 1.1.1 | MIT | runtime |
 | Hub | [tsx](https://www.npmjs.com/package/tsx) | 4.22.4 | MIT | runtime |
 | Hub | [typescript](https://www.npmjs.com/package/typescript) | 5.9.3 | Apache-2.0 | build/test |
