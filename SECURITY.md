@@ -72,11 +72,26 @@ Starting with the first release after v0.12.2, the release maintainer records th
 
 ### Dependency and license review
 
-Maintainers must resolve confirmed high and critical software composition analysis (SCA) findings in dependencies before release. The existing automated dependency audit is stricter. Any raw finding or an incomplete audit blocks the check. Maintainers must remove or replace dependencies with incompatible or prohibited licenses before release. Unclear license terms require review before distribution. Record evidence for any false positive or determination that the release is unaffected. A manual decision does not override the automated audit.
+Maintainers must resolve software composition analysis (SCA) violations before release.
+They must fix confirmed high and critical dependency vulnerabilities that affect
+the candidate. They must remove or replace dependencies with incompatible or
+prohibited licenses. Hold the release for review if license terms are unclear.
+
+The automated dependency audit retains its stricter threshold. Any raw finding
+or incomplete audit blocks release. Every automated check must pass even when
+a reviewer documents a false positive.
 
 ### Static analysis
 
-Maintainers must fix confirmed high-severity and critical static application security testing (SAST) findings before release. Document false positives and unaffected code paths with supporting evidence. Record which tools and checks actually ran. The repository's secret and content checks do not provide comprehensive SAST coverage.
+Maintainers must fix confirmed high-severity and critical SAST findings before
+release. Identify the affected code and test each fix on the candidate.
+
+### Evidence and coverage
+
+For each false positive or unaffected decision, record the finding, affected
+revision and reproducible evidence. Record the actual tools and analysis scope.
+Secret detection and content checks cover specific patterns. The current CI
+workflow has no required static application security testing (SAST) job.
 
 ### Release integrity
 
