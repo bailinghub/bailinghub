@@ -5,7 +5,7 @@
 ## 安装
 
 ```bash
-npm install https://github.com/bailinghub/bailinghub/releases/download/v0.12.1/bailing-connect-node.tgz
+npm install https://github.com/bailinghub/bailinghub/releases/download/v0.12.2/bailing-connect-node.tgz
 ```
 
 此包要求 Node.js 18 及以上。请将生成的 lockfile 随业务项目保存。也可以从固定标签的源码打包，在自己的项目里用 `npm install /path/to/package.tgz` 安装。
@@ -116,7 +116,7 @@ import { signAccountTicket } from '@bailinghub/connect';
 const ticket = signAccountTicket(clientToken, entryKey, receipt);
 ```
 
-网页通过 `getSession` 取得签好的短票和稳定的 `contextKey`。来源凭据、入口签发密钥和模型 bearer 保存在服务端。[账户签票与切换流程](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/CHAT_ENTRY_BILLING.md)
+网页通过 `getSession` 取得签好的短票和稳定的 `contextKey`。来源凭据、入口签发密钥和模型 bearer 保存在服务端。[账户签票与切换流程](https://github.com/bailinghub/bailinghub/blob/v0.12.2/docs/CHAT_ENTRY_BILLING.md)
 
 ## 按业务账户管理套餐
 
@@ -130,7 +130,7 @@ const receipt = await issuer.grantAccountPlan(savedGrant);
 const summary = await issuer.getAccountPlanSummary(savedGrant.account_id);
 ```
 
-`savedGrant` 包含业务侧的 `account_id`、所选 `plan_id` 和该订单的 `request_key`。重置和更换分别调用 `resetAccountAllowance(input)` 与 `replaceAccountPlan(input)`，发送确认时读取的 `expected_revision`。回包丢失时复用原键和原参数。[v2 账户与模型访问契约](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/EXTERNAL_BILLING_ACCOUNTS.md)
+`savedGrant` 包含业务侧的 `account_id`、所选 `plan_id` 和该订单的 `request_key`。重置和更换分别调用 `resetAccountAllowance(input)` 与 `replaceAccountPlan(input)`，发送确认时读取的 `expected_revision`。回包丢失时复用原键和原参数。[v2 账户与模型访问契约](https://github.com/bailinghub/bailinghub/blob/v0.12.2/docs/EXTERNAL_BILLING_ACCOUNTS.md)
 
 ## v1 身份换票与套餐管理
 
@@ -148,7 +148,7 @@ const summary = await issuer.getAccountPlanSummary(savedGrant.account_id);
 
 管理写入不会自动重试。`outcome=unknown` 表示结果未确认，不代表执行失败；回包丢失时沿已保存的原键、原参数核对或重发，不能换新键重复发放/重置，也不能重新计算 `expected_revision`。旧版中枢未提供重置入口时会返回 `USAGE_UNSUPPORTED`，SDK 不降级为开通新套餐。异常只包含脱敏错误码、`outcome`、`requestKey` 和安全反馈。`revokeUser` 按原 tenant/subject/generation 幂等停用，不需要 request_key。
 
-完整契约见 [模型服务与套餐计费](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/MODEL_BILLING.md)。安装业务 SDK 本身不接管本地模型流量；客户端接入模型请求/流式入口后才会计量。
+完整契约见 [模型服务与套餐计费](https://github.com/bailinghub/bailinghub/blob/v0.12.2/docs/MODEL_BILLING.md)。安装业务 SDK 本身不接管本地模型流量；客户端接入模型请求/流式入口后才会计量。
 
 
 示例将准备和发送分开：先调用 `prepareBillingPlan` 并持久化 `grantInput`，再调用 `applyBillingPlan`；回包不确定时沿用已保存的输入，不能重新计算修订。重置使用同样的两阶段方式：`prepareBillingReset` 生成并持久化 `resetInput`，`applyBillingReset` 只发送已保存的输入。服务端开通和重置示例见 [examples/billing.mjs](examples/billing.mjs)。TypeScript 可通过 `import { UsageIssuerClient, type BillingSummary } from "@bailinghub/connect/usage"` 获取完整的套餐与身份类型。

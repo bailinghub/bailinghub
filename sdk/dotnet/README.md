@@ -13,10 +13,10 @@ It provides:
 
 ## Installation
 
-Get the [Core v0.12.1 source](https://github.com/bailinghub/bailinghub/tree/v0.12.1/sdk/dotnet). From your .NET 8 application project, add a reference to the SDK project in that checkout.
+Get the [Core v0.12.2 source](https://github.com/bailinghub/bailinghub/tree/v0.12.2/sdk/dotnet). From your .NET 8 application project, add a reference to the SDK project in that checkout.
 
 ```bash
-dotnet add reference ../bailinghub-v0.12.1/sdk/dotnet/Bailing.Connect/Bailing.Connect.csproj
+dotnet add reference ../bailinghub-v0.12.2/sdk/dotnet/Bailing.Connect/Bailing.Connect.csproj
 ```
 
 ## Run Example

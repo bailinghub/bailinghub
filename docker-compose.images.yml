@@ -11,6 +11,7 @@ services:
       - "${BAILING_MYSQL_PUBLIC_PORT:-3307}:3306"
     volumes:
       - bailing-mysql:/var/lib/mysql
+      - bailing-mysql-socket:/var/run/mysqld
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$${MYSQL_USER} -p$${MYSQL_PASSWORD} --silent"]
       interval: 5s
@@ -18,7 +19,7 @@ services:
       retries: 30
 
   demo-business:
-    image: ${BAILING_DEMO_BUSINESS_IMAGE:-crpi-xm97pbcjrmf5in3s.cn-shanghai.personal.cr.aliyuncs.com/bailinghub/bailing-demo-business:0.12.1}
+    image: ${BAILING_DEMO_BUSINESS_IMAGE:-crpi-xm97pbcjrmf5in3s.cn-shanghai.personal.cr.aliyuncs.com/bailinghub/bailing-demo-business:0.12.2}
     environment:
       DEMO_HOST: 0.0.0.0
       DEMO_PORT: 19080
@@ -29,7 +30,7 @@ services:
       - "${BAILING_DEMO_PUBLIC_PORT:-19080}:19080"
 
   bailinghub:
-    image: ${BAILINGHUB_IMAGE:-crpi-xm97pbcjrmf5in3s.cn-shanghai.personal.cr.aliyuncs.com/bailinghub/bailinghub:0.12.1}
+    image: ${BAILINGHUB_IMAGE:-crpi-xm97pbcjrmf5in3s.cn-shanghai.personal.cr.aliyuncs.com/bailinghub/bailinghub:0.12.2}
     depends_on:
       mysql:
         condition: service_healthy
@@ -42,6 +43,7 @@ services:
       BAILING_TOKEN: ${BAILING_TOKEN:-}
       BAILING_STATE_BACKEND: mysql
       BAILING_MYSQL_HOST: mysql
+      BAILING_MYSQL_SOCKET_PATH: /var/run/mysqld/mysqld.sock
       BAILING_MYSQL_PORT: 3306
       BAILING_MYSQL_DATABASE: ${BAILING_DEMO_MYSQL_DATABASE:-bailinghub}
       BAILING_MYSQL_USER: ${BAILING_DEMO_MYSQL_USER:-bailing}
@@ -62,6 +64,9 @@ services:
       DEMO_CLIENT_TOKEN: ${DEMO_CLIENT_TOKEN:-bailing-demo-client-token}
     ports:
       - "${BAILING_PUBLIC_PORT:-18900}:18900"
+    volumes:
+      - bailing-mysql-socket:/var/run/mysqld:ro
 
 volumes:
   bailing-mysql:
+  bailing-mysql-socket:

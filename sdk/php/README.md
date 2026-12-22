@@ -5,10 +5,10 @@
 
 ## 安装
 
-从 Core v0.12.1 的发行附件下载并解压。可在同一发行页下载 `SHA256SUMS.txt` 核对归档。
+从 Core v0.12.2 的发行附件下载并解压。可在同一发行页下载 `SHA256SUMS.txt` 核对归档。
 
 ```bash
-curl -fLO https://github.com/bailinghub/bailinghub/releases/download/v0.12.1/bailing-connect-php.tgz
+curl -fLO https://github.com/bailinghub/bailinghub/releases/download/v0.12.2/bailing-connect-php.tgz
 tar -xzf bailing-connect-php.tgz
 ```
 
@@ -217,8 +217,8 @@ $hub->send('notice_1001', 'team-im', 'user_001', '任务已完成');
 `AgentAuth` 是现有 SDK 的可选模块，不是第二套 SDK。业务网页先用自己的登录态确定当前操作人，后端再用接入方 Client Token 调中枢：
 
 完整的组件关系、配置归属与非 PHP HTTP 契约分别见
-[Agent Client v1 接入指南](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/AGENT_CLIENT_QUICKSTART.md) 和
-[Agent Auth v1](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/AGENT_AUTH_API.md)。
+[Agent Client v1 接入指南](https://github.com/bailinghub/bailinghub/blob/v0.12.2/docs/AGENT_CLIENT_QUICKSTART.md) 和
+[Agent Auth v1](https://github.com/bailinghub/bailinghub/blob/v0.12.2/docs/AGENT_AUTH_API.md)。
 
 ```php
 $agentAuth = new \Bailing\Connect\AgentAuth('https://hub.example.com', $clientToken);
@@ -265,7 +265,7 @@ $session = $agentAuth->updateSubjectDisplay($sessionId, null);
 
 名称由业务后端从真实记录读取，不参与身份或权限判断；更新只允许当前接入方自己的有效会话。
 旧授权没有名称时显示待同步，不需要重新登录或重建连接。详见
-[授权名称与三方职责](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/AGENT_SUBJECT_DISPLAY.md)。
+[授权名称与三方职责](https://github.com/bailinghub/bailinghub/blob/v0.12.2/docs/AGENT_SUBJECT_DISPLAY.md)。
 
 ## CI 集成
 
@@ -278,7 +278,7 @@ php examples/build-spec.php > public/.well-known/bailing/tools.json  # 构建失
 
 ## 按业务账户管理套餐
 
-服务端使用来源凭据创建 `Bailing\Connect\UsageClient`。用 `listAccountPlans()` 读取获准模板，保存业务订单的 `request_key`、`account_id` 和所选 `plan_id` 后调用 `grantAccountPlan($input)`。用 `getAccountPlanSummary($accountId)` 查看当前权益。重置和更换分别使用 `resetAccountAllowance($input)` 和 `replaceAccountPlan($input)`，提交当前发放的 `expected_revision`。回包丢失时复用原键和原参数。[v2 账户与模型访问契约](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/EXTERNAL_BILLING_ACCOUNTS.md)
+服务端使用来源凭据创建 `Bailing\Connect\UsageClient`。用 `listAccountPlans()` 读取获准模板，保存业务订单的 `request_key`、`account_id` 和所选 `plan_id` 后调用 `grantAccountPlan($input)`。用 `getAccountPlanSummary($accountId)` 查看当前权益。重置和更换分别使用 `resetAccountAllowance($input)` 和 `replaceAccountPlan($input)`，提交当前发放的 `expected_revision`。回包丢失时复用原键和原参数。[v2 账户与模型访问契约](https://github.com/bailinghub/bailinghub/blob/v0.12.2/docs/EXTERNAL_BILLING_ACCOUNTS.md)
 
 ## 嵌入式聊天使用账户套餐
 
@@ -288,7 +288,7 @@ php examples/build-spec.php > public/.well-known/bailing/tools.json  # 构建失
 $ticket = Ticket::signAccountTicket($clientToken, $entryKey, $receipt);
 ```
 
-网页通过 `getSession` 取得签好的短票和稳定的 `contextKey`。来源凭据、入口签发密钥和模型 bearer 保存在服务端。[账户签票与切换流程](https://github.com/bailinghub/bailinghub/blob/v0.12.1/docs/CHAT_ENTRY_BILLING.md)
+网页通过 `getSession` 取得签好的短票和稳定的 `contextKey`。来源凭据、入口签发密钥和模型 bearer 保存在服务端。[账户签票与切换流程](https://github.com/bailinghub/bailinghub/blob/v0.12.2/docs/CHAT_ENTRY_BILLING.md)
 
 ## 组织服务模型调用
 

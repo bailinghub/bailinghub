@@ -1,3 +1,4 @@
+import { mysqlTransportOptions } from '../../core/config/mysql-transport';
 import { createPool, type Pool } from 'mysql2/promise';
 import type { AppConfig } from '../../core/config/config';
 
@@ -23,6 +24,7 @@ export class MysqlPoolOwner implements MysqlPoolResource {
   async get(): Promise<Pool> {
     if (this.closing || this.closed) throw new Error('mysql pool owner is closed');
     this.pool ??= createPool({
+      ...mysqlTransportOptions(this.cfg),
       host: this.cfg.host,
       port: this.cfg.port,
       user: this.cfg.user,

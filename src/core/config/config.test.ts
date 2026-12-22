@@ -12,6 +12,9 @@ const ENV_KEYS = [
   'BAILING_PORT',
   'BAILING_TOKEN',
   'BAILING_STATE_BACKEND',
+  'BAILING_MYSQL_SOCKET_PATH',
+  'BAILING_MYSQL_SERVER_PUBLIC_KEY_FILE',
+  'BAILING_MYSQL_TLS_CA_FILE',
   'BAILING_MYSQL_HOST',
   'BAILING_MYSQL_PORT',
   'BAILING_MYSQL_DATABASE',
@@ -379,5 +382,12 @@ test('loadConfig: 首次管理员拒绝非法用户名、短密码和非 mysql �
     BAILING_BOOTSTRAP_ADMIN_PASSWORD: 'long-enough-password',
   }, () => {
     assert.throws(() => loadConfig(), /需要 mysql 状态后端/);
+  });
+});
+
+test('loadConfig: standalone MySQL transport stays out of embedded kernels', () => {
+  withTempConfig({ state: { backend: 'mysql' } }, { BAILING_MYSQL_SOCKET_PATH: '/run/mysql.sock' }, () => {
+    assert.equal(loadConfig().state.mysql.socketPath, '/run/mysql.sock');
+    assert.equal(loadConfig({ mode: 'kernel-host' }).state.mysql.socketPath, undefined);
   });
 });

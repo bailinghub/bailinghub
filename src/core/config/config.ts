@@ -1,3 +1,4 @@
+import { mysqlTransportFromEnv, type MysqlTransport } from './mysql-transport';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { hostname } from 'node:os';
@@ -5,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { assertServerTokenPolicy } from '../platform/server-token';
 import { assertMetricsTokenPolicy } from '../platform/metrics-token';
 
-export interface MysqlConfig {
+export interface MysqlConfig extends MysqlTransport {
   host: string;
   port: number;
   database: string;
@@ -264,6 +265,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     assertNoRawSecrets(raw, file, productionRawSecrets);
   }
 
+  const backend = (env['BAILING_STATE_BACKEND'] ?? raw['state']?.backend ?? 'jsonl') as 'jsonl' | 'mysql';
   const cfg: AppConfig = {
     root,
     env: runtimeEnv,
@@ -301,9 +303,10 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     defaultProfile: raw['defaultProfile'] ?? 'readonly',
     brainDir: resolve(root, raw['brainDir'] ?? 'brain'),
     state: {
-      backend: (env['BAILING_STATE_BACKEND'] ?? raw['state']?.backend ?? 'jsonl') as 'jsonl' | 'mysql',
+      backend,
       jsonlPath: resolve(root, raw['state']?.jsonlPath ?? 'data/jobs.jsonl'),
       mysql: {
+        ...(options.mode !== 'kernel-host' && backend === 'mysql' ? mysqlTransportFromEnv(env) : {}),
         host: env['BAILING_MYSQL_HOST'] ?? raw['state']?.mysql?.host ?? '',
         port: Number(env['BAILING_MYSQL_PORT'] ?? raw['state']?.mysql?.port ?? 3306),
         database: env['BAILING_MYSQL_DATABASE'] ?? raw['state']?.mysql?.database ?? 'bailing_zhongshu',
