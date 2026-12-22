@@ -1,3 +1,4 @@
+import { kbMysqlTransportOptions } from '../core/config/mysql-transport';
 // 知识库数据源连接器（拉取式入库）：后台配「连接 + 取数 SQL + 字段映射」，中枢定时拉业务库渲染成文档。
 // 角色宪法：连接器只是入库管道的另一个进料口——渲染完一律走 KbService.upsertDocByKey（与控制台手工/API 推送同道），
 // 文档 source_key = ds{ds_id}:{主键}，对账删除只动本前缀，三种来源井水不犯河水。
@@ -44,6 +45,7 @@ export class KbSyncService {
   private async connect(c: DsConn): Promise<any> {
     const mysql = await import('mysql2/promise');
     const conn = await mysql.createConnection({
+      ...kbMysqlTransportOptions(c.db_host, process.env),
       host: c.db_host, port: c.db_port || 3306, user: c.db_user, password: c.db_password,
       database: c.db_database, connectTimeout: CONNECT_TIMEOUT,
     });

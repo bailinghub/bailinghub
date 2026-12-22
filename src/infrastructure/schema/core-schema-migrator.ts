@@ -1,3 +1,4 @@
+import { mysqlTransportOptions } from '../../core/config/mysql-transport';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -407,6 +408,7 @@ async function defaultConnectionFactory(
 ): Promise<CoreSchemaMigrationConnectionV1> {
   const mysql = await import('mysql2/promise');
   const raw = await mysql.createConnection({
+    ...mysqlTransportOptions(mysqlConfig),
     host: mysqlConfig.host,
     port: mysqlConfig.port,
     user: mysqlConfig.user,

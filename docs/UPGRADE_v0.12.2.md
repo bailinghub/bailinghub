@@ -6,6 +6,16 @@
 
 保留配置、数据库、持久化卷及可恢复的上一版。暂停写入，排空请求并备份。按原安装方式选择 `v0.12.2` 源码、`npm install --save-exact bailinghub@0.12.2` 或 `bailinghub:0.12.2` 镜像。使用 Compose 时核对显式镜像标签，拉取新镜像并重建容器。使用 npm 的宿主应更新锁文件后重新构建。此补丁无需新增迁移。更早版本请先核对 [v0.12.0 迁移步骤](UPGRADE_v0.12.0.md)。
 
+### MySQL 8 首次连接
+
+mysql2 3.27.0 默认拒绝在未加密的 TCP 连接上临时获取服务器公钥。使用 `caching_sha2_password` 时，已有认证缓存可能掩盖问题。请先用隔离库的新用户验证首次连接和重启。若出现 `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`，请检查以下配置，勿打开不受信的公钥获取。
+
+- 使用本版两份 Compose 文件之一时，请同时更新 Compose 配置。MySQL 与 Core 通过独立的套接字卷通信，Core 只读挂载该卷。保留原数据卷。自定义外接数据库应移除套接字配置和挂载。
+- 独立服务从以下三项中选一项。远程库推荐将 `BAILING_MYSQL_TLS_CA_FILE` 指向可信 CA 的 PEM 文件，并使用与证书匹配的 DNS 主机名。也可将 `BAILING_MYSQL_SERVER_PUBLIC_KEY_FILE` 指向通过可信渠道取得的服务器 RSA 公钥 PEM 文件。后者仅保护密码交换，无法加密查询。更换密钥后要同步更新。本机库可用 `BAILING_MYSQL_SOCKET_PATH` 指定套接字绝对路径。文件须在运行进程内可读。
+- 嵌入宿主在每个 `MysqlConfig` 中传入 `tlsCa` 或 `serverPublicKey` 的 PEM 文本，或传入 `socketPath`。宿主自行建立的连接需单独配置。知识库外接数据源仅使用单独的 `BAILING_KB_MYSQL_TLS_CA_FILE` 配置 TLS，该设置适用于所有这些数据源，需逐一核对证书与主机名。
+
+### 源码核验
+
 从新版源码安装时，在仓库根目录执行以下命令。
 
 ```sh

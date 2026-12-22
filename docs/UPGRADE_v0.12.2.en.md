@@ -6,6 +6,16 @@
 
 Keep configuration, data, persistent volumes and a recoverable previous build. Pause writes, drain requests and back up state. Use the `v0.12.2` source tag, `npm install --save-exact bailinghub@0.12.2` or the `bailinghub:0.12.2` image. Check explicit Compose overrides, pull the new image and recreate containers. Rebuild npm consumers with an updated lockfile. This patch adds no database migrations. For earlier versions, review the [v0.12.0 migration steps](UPGRADE_v0.12.0.en.md) first.
 
+### MySQL 8 first connection
+
+mysql2 3.27.0 rejects fetching a server key over unencrypted TCP by default. A warm `caching_sha2_password` cache can hide this change. Test a new user and a restart on an isolated database. If you see `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`, check the following settings. Keep unverified key retrieval disabled.
+
+- Update the Compose file along with the images. Both supplied configurations mount a dedicated Unix socket volume read-only in Core. Keep the data volume. Remove the socket setting and mount for an external database.
+- For standalone Core choose one transport. Prefer `BAILING_MYSQL_TLS_CA_FILE` with a trusted PEM CA file and a DNS name matching the server certificate. Alternatively, supply a trusted server RSA public key file via `BAILING_MYSQL_SERVER_PUBLIC_KEY_FILE`. Pinning protects the password exchange only. Queries remain unencrypted. Update the pin on rotation. For a local database set `BAILING_MYSQL_SOCKET_PATH` to an absolute socket path. Make files readable inside the runtime.
+- Embedded hosts can pass PEM contents in `tlsCa` or `serverPublicKey`, or set `socketPath`, in each `MysqlConfig`. Configure any connections opened by the host separately. External knowledge databases use a separate `BAILING_KB_MYSQL_TLS_CA_FILE` for TLS across all such sources. Verify every source certificate and DNS name.
+
+### Source verification
+
 For source installations, run these commands at the root of the new checkout.
 
 ```sh
