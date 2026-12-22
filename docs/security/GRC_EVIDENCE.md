@@ -18,15 +18,15 @@ token) from the signing/publishing job (OIDC). No long-lived credential or
 organization administrator token is provided. Source code licenses are
 unchanged; published assessment output uses CC0-1.0.
 
-GitHub statically validates permissions of every nested job, even a skipped
-optional job. The caller therefore declares `security-events: write` required
-by the official report job, but `upload-sarif: false` keeps that job disabled.
-The evaluator and signing jobs do not receive this scope.
+The [v2 publisher](https://github.com/revanite-io/pvtr-publish-results/releases/tag/v2.0.0)
+submits a signed bundle to staging. GRC checks the bundle before adding it
+to the public history. The caller grants only `contents: read` and
+`id-token: write`. This workflow does not upload SARIF to code scanning.
 
-GRC currently requires the exact `@v1` workflow reference in its signing
-identity. It rejects a commit-pinned caller. The reviewed tag resolved to
-`0cbfef2f58ea147021d3657d7b18ed89920f2f6d` on 2026-11-11.
-Review upstream changes to this trust root before relying on later runs.
+GRC checks the exact `@v2` reference in the signing identity. A commit pin
+would change that identity. On 2026-12-22 the tag resolved to
+`3b3654eaf076bb6981159fe91225a392c403519e`.
+Review any change to that reference before relying on later runs.
 
 ## Running and interpreting it
 
