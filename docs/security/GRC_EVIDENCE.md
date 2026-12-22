@@ -7,8 +7,7 @@ version 0.33.2 and the official GRC reusable publisher.
 
 The publishing destination is
 [bailinghub/core](https://grc.store/targets/bailinghub/core).
-The first successful publication registers that target. Before that run, an
-absent target page is not evidence of a completed assessment.
+Compare the reported revision and workflow URL before reusing a result.
 
 ## Identity and permissions
 
@@ -52,3 +51,18 @@ certification, or earning a Security Slam badge. The evaluator itself warns
 that higher-level checks are less rigorously tested. Manual governance
 requirements, including genuine non-author human review, cannot be satisfied
 by an automated scan or by changing a status label.
+
+## Reproduce the repository checks
+
+Use the source revision listed in the report. [Build the source](../../BUILDING.md) and read the [interface map](../../API.md) and [trust boundaries](../../ARCHITECTURE.md). Check the [support scope](../../SUPPORT.md), [review policy](../../CONTRIBUTING.md#review-policy), [release policy](../../SECURITY.md#release-security-policy) and [verification guide](VERIFY_RELEASE.md) against the revision being evaluated.
+
+Core tracks two PHP SDK archives and one library-only DOCX archive so an installation can consume the same inputs. To review the archive finding, run the following in a clean checkout with Node.js, npm and PHP available.
+
+```sh
+npm ci
+npm run sdk:artifacts:check
+npm run docx:vendor:check
+npm run docx:vendor:verify-upstream
+```
+
+The SDK check compares the packaged files with their source trees. The DOCX checks compare the library distribution with the vendored sources and verify its upstream input. Preserve the exact commit and results. A successful comparison provides evidence for a manual review. The scanner may still flag the presence of archives.

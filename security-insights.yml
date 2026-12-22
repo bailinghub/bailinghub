@@ -1,6 +1,6 @@
 header:
   schema-version: 2.2.0
-  last-updated: '2026-11-11'
+  last-updated: '2026-12-22'
   last-reviewed: '2026-10-12'
   url: https://raw.githubusercontent.com/bailinghub/bailinghub/main/security-insights.yml
   comment: >-
@@ -41,7 +41,8 @@ project:
     detailed-guide: https://github.com/bailinghub/bailinghub/blob/main/docs/README.md
     design: https://github.com/bailinghub/bailinghub/blob/main/docs/ARCHITECTURE.en.md
     code-of-conduct: https://github.com/bailinghub/bailinghub/blob/main/CODE_OF_CONDUCT.md
-    support-policy: https://github.com/bailinghub/bailinghub/blob/main/SECURITY.md
+    support-policy: https://github.com/bailinghub/bailinghub/blob/main/SUPPORT.md
+    signature-verification: https://github.com/bailinghub/bailinghub/blob/main/docs/security/VERIFY_RELEASE.md
 
 repository:
   url: https://github.com/bailinghub/bailinghub
@@ -56,12 +57,15 @@ repository:
     expression: Apache-2.0
     url: https://github.com/bailinghub/bailinghub/blob/main/LICENSE
   documentation:
+    review-policy: https://github.com/bailinghub/bailinghub/blob/main/CONTRIBUTING.md#review-policy
     contributing-guide: https://github.com/bailinghub/bailinghub/blob/main/CONTRIBUTING.md
     governance: https://github.com/bailinghub/bailinghub/blob/main/GOVERNANCE.md
     security-policy: https://github.com/bailinghub/bailinghub/blob/main/SECURITY.md
   release:
     automated-pipeline: true
     distribution-points:
+      - uri: https://www.npmjs.com/package/bailinghub
+        comment: Core npm package.
       - uri: https://github.com/bailinghub/bailinghub/releases
         comment: Public versioned releases.
       - uri: https://github.com/bailinghub/bailinghub/pkgs/container/bailinghub
@@ -73,10 +77,33 @@ repository:
         name: Repository security self-assessment
         evidence: https://github.com/bailinghub/bailinghub/blob/main/SECURITY_SELF_ASSESSMENT.md
         comment: >-
-          Maintainer assessment of the repository's scope, design, threats,
+          Maintainer assessment of the repository's scope, design, threat modeling,
           development practices and remaining gaps. This is not an independent
           audit or a claim that all OSPS Baseline requirements pass.
     tools:
+      - name: GitHub secret scanning and push protection
+        type: secret
+        rulesets: [default]
+        comment: >-
+          Repository secret scanning and push protection were verified enabled
+          on 2026-12-22. Scanning runs on the hosting platform. Individual
+          alerts are private and there is no separate release job for this tool.
+        integration:
+          adhoc: false
+          ci: false
+          release: false
+        results: {}
+      - name: npm audit
+        type: SCA
+        rulesets: [default]
+        comment: >-
+          The dependency audit checks the server and console and queries
+          advisories for the upstream DOCX library. It rejects raw findings.
+        integration:
+          adhoc: true
+          ci: true
+          release: true
+        results: {}
       - name: OSPS Baseline Scanner (Privateer)
         type: other
         version: '0.31.0'

@@ -65,3 +65,19 @@ infrastructure, use the same private reporting channel and identify the incident
 and urgency. Maintainers should follow the coordination steps in
 [CONTRIBUTING.md](CONTRIBUTING.md). The project has no separately staffed emergency
 hotline or guaranteed incident-response time.
+
+## Release security policy
+
+Starting with the first release after v0.12.2, the release maintainer records the following decisions in the [release security checklist](docs/security/RELEASE_CHECKLIST.md).
+
+### Dependency and license review
+
+Maintainers must resolve confirmed high and critical software composition analysis (SCA) findings in dependencies before release. The existing automated dependency audit is stricter. Any raw finding or an incomplete audit blocks the check. Maintainers must remove or replace dependencies with incompatible or prohibited licenses before release. Unclear license terms require review before distribution. Record evidence for any false positive or determination that the release is unaffected. A manual decision does not override the automated audit.
+
+### Static analysis
+
+Maintainers must fix confirmed high-severity and critical static application security testing (SAST) findings before release. Document false positives and unaffected code paths with supporting evidence. Record which tools and checks actually ran. The repository's secret and content checks do not provide comprehensive SAST coverage.
+
+### Release integrity
+
+Follow the [release verification guide](docs/security/VERIFY_RELEASE.md) to compare the GitHub commit, npm registry signatures and SDK checksums. See [support](SUPPORT.md) for maintenance scope.

@@ -8,6 +8,11 @@ self-assessment outline](https://github.com/ossf/security-assessments/blob/main/
 requirements pass, that an independent audit has occurred, or that a deployed
 instance has been assessed.
 
+For current guidance see the [threat model](ARCHITECTURE.md#threat-model),
+[release security checklist](docs/security/RELEASE_CHECKLIST.md) and
+[public assessment evidence](docs/security/GRC_EVIDENCE.md). The dated assessment below
+retains its original scope.
+
 ## Metadata
 
 | Item | Assessment |

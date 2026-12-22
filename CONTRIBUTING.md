@@ -96,3 +96,9 @@ escalation procedure in the security policy and governance documents. Ordinary
 vulnerability reports continue through the existing private triage and disclosure
 process. These are coordination instructions, not evidence of an exercised
 incident-response program.
+
+## Review policy
+
+Maintainers review scope, compatibility, security impact, tests and user-visible changes before accepting a contribution. Include a reproducer and regression test for a bug fix when feasible. Explain skipped tests and any change that cannot be verified locally. Run the relevant checks above for each change and inspect the CI results for the proposed commit. Required checks must pass before merging. Resolve failures on the branch and rerun the affected checks.
+
+Branch protection applies to administrators and prevents force pushes and deletion on `main`. The repository permits a maintainer to merge without another approving reviewer. A successful CI run alone does not establish independent human review. For release changes also use the [release security checklist](docs/security/RELEASE_CHECKLIST.md).
