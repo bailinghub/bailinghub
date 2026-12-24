@@ -27,7 +27,7 @@ The SDK is a convenience layer. The stable contract is still OpenAPI + `x-agent-
 
 ## Install a billing SDK
 
-Use the versioned PHP, PHP 7 or Node archive linked in the [upgrade and SDK guide](UPGRADE_v0.12.2.en.md). Python, Java, Go and .NET have tagged source distributions. All seven packages can sign the v3 embedded account ticket. PHP, PHP 7 and Node also expose issuer-side plan management and credential methods. The PHP clients support regular and streamed model requests and operation lookup. Model tools are available through the [v2 HTTP API](EXTERNAL_BILLING_ACCOUNTS.en.md).
+Use the versioned PHP, PHP 7 or Node archive linked in the [upgrade and SDK guide](UPGRADE_v0.12.3.en.md). Python, Java, Go and .NET have tagged source distributions. All seven packages can sign the v3 embedded account ticket. PHP, PHP 7 and Node also expose issuer-side plan management and credential methods. The PHP clients support regular and streamed model requests and operation lookup. Model tools are available through the [v2 HTTP API](EXTERNAL_BILLING_ACCOUNTS.en.md).
 
 ## Common Helper Surface
 

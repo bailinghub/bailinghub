@@ -573,12 +573,16 @@ Content-Type: application/json
 
 **为什么不是 TTL 暂存、也不是中枢当永久图床**：暂存会清掉图、破坏追溯；而"桶是谁的"只是**一条配置**——
 
-- **媒体存储 = 存储登记项**。不选登记项时走内置本地存储：写入 `<repo>/data/uploads/<path_prefix>/...`，通过 `GET /uploads/*` 公开读取。控制台可登记外部对象存储：`kind`(local/cos/oss/s3) + region + bucket + AK/SK + 公开域名 + 写入前缀；SecretKey 不回显。**当前实现 local 与腾讯云 COS**。
+- **媒体存储 = 存储登记项**。不选登记项时走内置本地存储：写入 `<repo>/data/uploads/<path_prefix>/...`，通过 `GET /uploads/*` 公开读取。控制台可登记外部对象存储：`kind`(local/cos/oss/s3) + region + bucket + AK/SK + 公开域名 + 写入前缀；SecretKey 不回显。**当前实现 local、腾讯云 COS 与阿里云 OSS**。
 - **聊天入口可按名关联一个存储**；留空不是关闭上传，而是使用本地存储。配了外部对象存储则使用外部存储。
 - 指向**业务自己的桶** → 上传得到的 URL 本就是**业务 CDN 全地址**，业务要图片入参直接用、**无需再传一遍图**（永久家天然在业务侧，零转存）。
 - 指向**中枢自己的桶** → 中枢掌控留存（追溯最稳）；此时若要让商品图永久归业务，业务可对该 URL 再做一次"按 URL 导入媒体"转存自己桶。
 
 **链路**：组件 `POST /chat/:entry/upload`（公开面，Origin 白名单 + IP 限速 + 可停用，与 `/chat/:entry` 同门禁），body `{filename, mime, data_base64, visitor_id, ticket?}` → 中枢写入入口关联的媒体存储；没有关联则写入本地 `data/uploads` → 返回 `{ok, url, name, type:"image"|"audio"|"file"}`。`/chat/:entry/config` 默认返回 `upload:true`，组件自动露出按钮。当前支持图片 PNG/JPG/WEBP/GIF（≤6MB）、音频 WEBM/MP3/M4A/WAV/OGG/FLAC（≤12MB）、常见文件 PDF/Office/CSV/TSV/TXT/Markdown/JSON/XML/YAML/日志/配置/SQL/压缩包（≤20MB）。
+
+**打开附件。** 本地存储按文件类型区分预览和下载。PNG、JPEG、WebP、GIF 及上列受支持的音频保留预览。其余文件（含 HTML、XML、PDF 和未知类型）按二进制附件下载，禁止嗅探类型和缓存，浏览器收到沙箱策略。GET 和 HEAD 使用相同的策略，已保存的本地文件在下次回源时生效。文件原文和链接不变，服务端仍可按文件扩展名提取文本。公开链接的访问范围不变，请勿上传机密文件。
+
+**外部存储与更新。** 新写入 COS、OSS 的普通文档会设置下载响应元数据。存量对象、CDN 和客户端已缓存的响应不会随升级自动更新。升级时按媒体范围核对存量文档的 Content-Type、Content-Disposition 和 Cache-Control，修正旧元数据并清除受控缓存。独立文件域名和反向代理也应限制内联类型，设置 nosniff 和文档沙箱，并在最终访问域名核对 GET 与 HEAD。若旧缓存无法失效，应停用旧地址并换用新地址。不要让静态目录映射绕过本地下载策略。
 
 **业务侧要做的（指向业务桶时）**：**几乎为零**——① 给中枢一个**限定 `path_prefix` 前缀的子账号/RAM 策略或 STS 临时凭证**（铁律：别把整桶 AK/SK 交出来）；② 确认加商品等接口的图片字段吃完整 URL（基本都吃）。落桶对象设为公读（多模态模型与前台都要取）。
 

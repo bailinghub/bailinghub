@@ -13,7 +13,7 @@ It provides:
 
 ## Installation
 
-Get the [Core v0.12.2 source](https://github.com/bailinghub/bailinghub/tree/v0.12.2/sdk/java). Copy `sdk/java/src/main/java/com/bailing/connect/BailingConnect.java` into the matching package directory in your Java 11+ project. Keep the root LICENSE and NOTICE when redistributing the SDK.
+Get the [Core v0.12.3 source](https://github.com/bailinghub/bailinghub/tree/v0.12.3/sdk/java). Copy `sdk/java/src/main/java/com/bailing/connect/BailingConnect.java` into the matching package directory in your Java 11+ project. Keep the root LICENSE and NOTICE when redistributing the SDK.
 
 ## Compile Example
 

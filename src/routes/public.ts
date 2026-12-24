@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { send } from '../app/http';
-import { LOCAL_UPLOAD_URL_PREFIX, localObjectFile } from '../adapters/storage/object-storage';
+import { LOCAL_UPLOAD_URL_PREFIX, localObjectFile, uploadDeliveryHeaders } from '../adapters/storage/object-storage';
 import { buildVersionInfo } from '../core/platform/version';
 import type { AppConfig } from '../core/config/config';
 import type { ConfigStoreContract } from '../infrastructure/config/configstore';
@@ -234,12 +234,19 @@ export async function handlePublicHttpFor(deps: PublicHttpDeps, req: IncomingMes
     return true;
   }
   if (read && path.startsWith(LOCAL_UPLOAD_URL_PREFIX + '/')) {
+    res.setHeader('x-content-type-options', 'nosniff');
     let key = '';
     try { key = decodeURIComponent(path.slice(LOCAL_UPLOAD_URL_PREFIX.length + 1)); }
     catch { send(res, 404, { error: 'not found' }); return true; }
     const target = localObjectFile(deps.cfg.runtimeRoot ?? deps.cfg.root, key);
     if (!target || !existsSync(target.file)) { send(res, 404, { error: 'not found' }); return true; }
-    res.writeHead(200, { 'content-type': target.contentType, 'cache-control': 'public, max-age=31536000, immutable' });
+    const headers = uploadDeliveryHeaders(target.file, target.contentType);
+    if (headers['content-disposition'] === 'attachment') {
+      headers['content-security-policy'] = "default-src 'none'; sandbox";
+    } else {
+      headers['cache-control'] = 'public, max-age=31536000, immutable';
+    }
+    res.writeHead(200, headers);
     res.end(head ? undefined : readFileSync(target.file));
     return true;
   }

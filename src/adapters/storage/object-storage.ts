@@ -9,10 +9,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname, resolve } from 'node:path';
 import type { StorageBucket } from '../../core/contracts/types';
 
-const EXT: Record<string, string> = {
+// Keep browser previews independent of the list of documents accepted for text extraction.
+const PREVIEW_EXT: Record<string, string> = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
   'audio/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a',
   'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/flac': 'flac',
+};
+const EXT: Record<string, string> = {
+  ...PREVIEW_EXT,
   'text/plain': 'txt', 'text/markdown': 'md', 'text/csv': 'csv', 'text/tab-separated-values': 'tsv', 'text/html': 'html',
   'text/x-log': 'log', 'text/x-ini': 'ini', 'text/x-conf': 'conf',
   'application/json': 'json', 'application/x-ndjson': 'jsonl', 'application/xml': 'xml', 'text/xml': 'xml',
@@ -25,6 +29,14 @@ const EXT: Record<string, string> = {
   'application/zip': 'zip', 'application/x-zip-compressed': 'zip', 'application/x-rar-compressed': 'rar', 'application/x-7z-compressed': '7z',
 };
 const MIME_BY_EXT: Record<string, string> = Object.fromEntries(Object.entries(EXT).map(([mime, ext]) => [`.${ext}`, mime]));
+
+/** Standard object metadata shared by local responses and new COS/OSS uploads.
+ * Fail closed on unknown types and mismatched keys. Never copy a client filename into headers. */
+export function uploadDeliveryHeaders(key: string, contentType: string): Record<string, string> & { 'content-type': string } {
+  const ext = PREVIEW_EXT[contentType];
+  if (ext && extname(key).toLowerCase() === '.' + ext) return { 'content-type': contentType };
+  return { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment', 'cache-control': 'no-store' };
+}
 
 // 上传约束（聊天上传 / 企微入站图片共用）：可落桶的媒体 MIME 与原始请求体上限。
 export const UPLOAD_MIME = /^image\/(png|jpe?g|webp|gif)$/;
@@ -75,7 +87,7 @@ function cosHost(b: StorageBucket): string {
   return `${b.bucket}.cos.${b.region}.myqcloud.com`;
 }
 
-/** COS 请求签名（签 host + content-type + x-cos-acl）。返回 Authorization 头值。 */
+/** COS 请求签名覆盖 host、对象响应元数据及 x-cos-acl。 */
 function cosAuth(b: StorageBucket, method: string, key: string, signedHeaders: Record<string, string>, nowSec: number): string {
   const start = nowSec - 60, end = nowSec + 900;
   const keyTime = `${start};${end}`;
@@ -122,24 +134,26 @@ export async function putObject(b: StorageBucket, key: string, body: Buffer, con
     const base = (b.public_base_url || LOCAL_UPLOAD_URL_PREFIX).replace(/\/+$/, '');
     return `${base}/${key}`;
   }
+  const delivery = uploadDeliveryHeaders(key, contentType);
   if (b.kind === 'oss') {
     const endpoint = b.endpoint || `https://${b.bucket}.oss-${b.region.replace(/^oss-/, '')}.aliyuncs.com`;
     const target = new URL(endpoint.includes('://') ? endpoint : `https://${endpoint}`);
     if (target.protocol !== 'https:' || target.username || target.password || target.search || target.hash || target.pathname !== '/') throw new Error('Invalid OSS endpoint');
     const path = key.split('/').map(rfc3986).join('/');
     const response = await fetch(`${target.origin}/${path}`, { method: 'PUT', redirect: 'error',
-      headers: ossPutHeaders(b, key, body, contentType), body, signal: AbortSignal.timeout(20000) });
+      headers: { ...delivery, ...ossPutHeaders(b, key, body, delivery['content-type']) },
+      body, signal: AbortSignal.timeout(20000) });
     if (!response.ok) { await response.body?.cancel(); throw new Error(`OSS PUT ${response.status}`); }
     await response.body?.cancel();
     return `${(b.public_base_url || target.origin).replace(/\/+$/, '')}/${path}`;
   }
   if (b.kind !== 'cos') throw new Error(`对象存储类型 ${b.kind} 暂未实现（当前支持 cos）`);
   const host = cosHost(b);
-  const signed = { host, 'content-type': contentType, 'x-cos-acl': 'public-read' };
+  const signed = { host, ...delivery, 'x-cos-acl': 'public-read' };
   const auth = cosAuth(b, 'put', key, signed, Math.floor(Date.now() / 1000));
   const r = await fetch(`https://${host}/${key}`, {
     method: 'PUT', redirect: 'error',
-    headers: { authorization: auth, 'content-type': contentType, 'x-cos-acl': 'public-read' },
+    headers: { authorization: auth, ...delivery, 'x-cos-acl': 'public-read' },
     body,
     signal: AbortSignal.timeout(20000),
   });

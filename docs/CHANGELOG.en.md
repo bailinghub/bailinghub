@@ -12,7 +12,7 @@ For the current integration contract, use:
 
 ## Recording Rules
 
-Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.12.2.en.md).
+Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.12.3.en.md).
 
 Each public version should describe:
 
@@ -21,6 +21,14 @@ Each public version should describe:
 - database schema changes;
 - validation commands;
 - related docs.
+
+## v0.12.3 - Security update for chat attachments
+
+When an assistant receives a statement, the user can download the original file and the assistant can still extract text if configured. Browsers could previously open some documents as pages on the site. Local storage now delivers documents and unknown file types as attachments, disables type sniffing and prevents document caching. PNG, JPEG, WebP, GIF and supported audio retain their previews.
+
+Existing local files use the new policy on the next request to the origin. New documents in COS and OSS receive download metadata. **Review existing cloud objects and stale caches separately.** Public links remain public. Keep sensitive data out of public storage.
+
+Upgrading from v0.12.2 requires no new SQL migrations, business API changes or SDK updates. Applications that rely on inline document views should offer downloads. [Release notes](RELEASE_NOTES_v0.12.3.en.md) · [Upgrade and SDK downloads](UPGRADE_v0.12.3.en.md)
 
 ## v0.12.2 - DOCX parser and MySQL driver security updates
 
