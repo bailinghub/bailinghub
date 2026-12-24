@@ -8,8 +8,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [版本说明](RELEASE_NOTES_v0.12.2.md) · [English](RELEASE_NOTES_v0.12.2.en.md) | DOCX 解析与 MySQL 驱动安全更新 |
-| [升级指南](UPGRADE_v0.12.2.md) · [English](UPGRADE_v0.12.2.en.md) | 更新解析库与驱动、验证安装及下载 SDK。 |
+| [版本说明](RELEASE_NOTES_v0.12.3.md) · [English](RELEASE_NOTES_v0.12.3.en.md) | 聊天附件下载安全更新 |
+| [升级指南](UPGRADE_v0.12.3.md) · [English](UPGRADE_v0.12.3.en.md) | 更新附件下载策略、处理历史对象和缓存、核对 SDK 下载。 |
 | [业务账户套餐](EXTERNAL_BILLING_ACCOUNTS.md) · [English](EXTERNAL_BILLING_ACCOUNTS.en.md) | 模板授权、凭据、模型工具、结算与查单。 |
 | [嵌入式聊天计费](CHAT_ENTRY_BILLING.md) · [English](CHAT_ENTRY_BILLING.en.md) | 网页按签名账户计费和票据版本。 |
 | [组织模型访问](ORGANIZATION_MODEL_ACCESS.md) · [English](ORGANIZATION_MODEL_ACCESS.en.md) | 既有 v1 账户的服务 Key 和短票。 |

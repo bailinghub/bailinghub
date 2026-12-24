@@ -332,6 +332,43 @@ test('public route: /uploads/* 公开读取本地媒体且限制在 data/uploads
     assert.equal(res.headers['content-type'], 'image/png');
     assert.equal(Buffer.from(res.body).toString('utf8'), 'image');
 
+    const read = async (name: string, method: 'GET' | 'HEAD') => {
+      const response = new FakeResponse();
+      const url = new URL('http://local/uploads/bailing/chat/pub_demo/' + name);
+      assert.equal(await handlePublicHttpFor(deps, req(method), response as unknown as ServerResponse, url), true);
+      return response;
+    };
+    // Historical objects must be safe without being rewritten. The fixture is inert text.
+    for (const name of ['page.html', 'page.HTM', 'a.XML', 'a.xhtml', 'a.svg', 'a.unknown', 'a', 'a.md', 'a.pdf']) {
+      writeFileSync(join(root, 'data', 'uploads', 'bailing', 'chat', 'pub_demo', name), 'fixture');
+      const get = await read(name, 'GET');
+      assert.equal(get.statusCode, 200);
+      assert.equal(get.headers['content-type'], 'application/octet-stream', name);
+      assert.equal(get.headers['content-disposition'], 'attachment');
+      assert.equal(get.headers['x-content-type-options'], 'nosniff');
+      assert.equal(get.headers['content-security-policy'], "default-src 'none'; sandbox");
+      assert.equal(get.headers['cache-control'], 'no-store');
+      assert.equal(Buffer.from(get.body).toString(), 'fixture');
+      const head = await read(name, 'HEAD');
+      assert.equal(head.statusCode, 200);
+      assert.deepEqual(head.headers, get.headers);
+      assert.equal(head.body.length, 0);
+    }
+    for (const [name, mime] of [['thumb.PNG', 'image/png'], ['voice.webm', 'audio/webm']] as const) {
+      writeFileSync(join(root, 'data', 'uploads', 'bailing', 'chat', 'pub_demo', name), 'media');
+      const get = await read(name, 'GET');
+      assert.equal(get.headers['content-type'], mime);
+      assert.equal(get.headers['content-disposition'], undefined);
+      assert.equal(get.headers['x-content-type-options'], 'nosniff');
+      assert.equal(get.headers['cache-control'], 'public, max-age=31536000, immutable');
+      assert.deepEqual((await read(name, 'HEAD')).headers, get.headers);
+    }
+    for (const name of ['missing.html', '%XX']) {
+      const absent = await read(name, 'GET');
+      assert.equal(absent.statusCode, 404);
+      assert.equal(absent.headers['x-content-type-options'], 'nosniff');
+    }
+
     const bad = new FakeResponse();
     await handlePublicHttpFor(deps, req('GET'), bad as unknown as ServerResponse, new URL('http://local/uploads/%2e%2e%2fpackage.json'));
     assert.equal(bad.statusCode, 404);

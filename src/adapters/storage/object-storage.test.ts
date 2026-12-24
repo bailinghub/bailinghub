@@ -36,3 +36,33 @@ test('local media storage: 显式 local 配置在运行期补齐公开 /uploads 
   assert.equal(bucket.public_base_url, 'https://hub.example.com/uploads');
   assert.equal(bucket.path_prefix, 'media');
 });
+
+test('cloud uploads: documents are attachments, only matching image and audio keys retain media types', async (t) => {
+  const stored: Headers[] = [];
+  t.mock.method(globalThis, 'fetch', async (_input: unknown, init: RequestInit) => {
+    assert.equal(init.method, 'PUT');
+    assert.equal(init.redirect, 'error');
+    stored.push(new Headers(init.headers));
+    return new Response(null, { status: 200 });
+  });
+  for (const kind of ['cos', 'oss'] as const) {
+    const bucket = { ...localStorageBucket(''), kind, bucket: 'media', region: 'test',
+      endpoint: 'https://storage.example.com', public_base_url: 'https://cdn.example.com' };
+    for (const [key, mime, inline] of [
+      ['item.html', 'text/html', false], ['item.xml', 'application/xml', false],
+      ['item.xml', 'text/xml', false], ['item.svg', 'image/svg+xml', false],
+      ['item.html', 'image/png', false], ['item.png', 'text/html', false],
+      ['item.bin', 'application/octet-stream', false],
+      ['item.png', 'image/png', true], ['item.jpg', 'image/jpeg', true],
+      ['item.webm', 'audio/webm', true],
+    ] as const) {
+      const url = await putObject(bucket, key, Buffer.from('fixture'), mime);
+      assert.equal(url, 'https://cdn.example.com/' + key);
+      const headers = stored.shift()!;
+      assert.ok(headers.has('authorization'));
+      assert.equal(headers.get('content-type'), inline ? mime : 'application/octet-stream');
+      assert.equal(headers.get('content-disposition'), inline ? null : 'attachment');
+      assert.equal(headers.get('cache-control'), inline ? null : 'no-store');
+    }
+  }
+});

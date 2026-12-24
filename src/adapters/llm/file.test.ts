@@ -61,6 +61,16 @@ test('buildFileContext: 文本文件抽取后注入上下文', async () => {
   assert.match(got, /hello text/);
 });
 
+test('buildFileContext: downloaded text attachments still use their object extension for extraction', async () => {
+  for (const ext of ['html', 'xml', 'txt', 'md', 'csv', 'json']) {
+    const got = await withMockFetch(
+      () => new Response('sample text', { headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' } }),
+      () => buildFileContext({ files: [{ url: 'https://cdn.example.com/notes.' + ext }], config: { mode: 'extract' } }),
+    );
+    assert.match(got, /sample text/);
+  }
+});
+
 test('buildFileContext: PDF 文本型文档可本地抽取并审计 parser/pages', async () => {
   const audits: Array<{ event: string; detail: Record<string, unknown> }> = [];
   const got = await withMockFetch(

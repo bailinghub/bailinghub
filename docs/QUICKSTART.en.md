@@ -292,6 +292,12 @@ The hub decides which tools the agent can see and call. The business system stil
 
 Never treat a valid signature as business authorization.
 
+### Uploaded files
+
+Chat upload links are public. Keep sensitive files out of public storage. Core previews supported raster images and audio, and delivers other files as downloads. The local route applies this rule when reading existing files, too. Keep the route in front of the upload directory.
+
+For COS or OSS, new documents receive download metadata on upload. When upgrading, review existing objects and update document metadata to use `application/octet-stream`, `Content-Disposition: attachment` and `Cache-Control: no-store`. Purge stale caches and retire cached URLs you cannot invalidate. Use a separate file origin. Configure the serving layer to send `X-Content-Type-Options: nosniff` and a sandbox policy for downloads. Verify both GET and HEAD at the final URL. [Storage details](./CONTRACT.md).
+
 ## Before Production
 
 Check at least:
