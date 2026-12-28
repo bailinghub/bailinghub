@@ -1,3 +1,4 @@
+import { answerDiagnostics, checkStrictAnswer, hostedAnswerInstructions, scopeClarification } from '../../core/runtime/knowledge-answer';
 import type { AdapterContext, AdapterResult, TargetAdapter } from '../../core/targets/adapter';
 import {
   resolveVision, runVision, seeImageTool, selectImages,
@@ -94,7 +95,25 @@ export const llmAdapter: TargetAdapter = {
     const model = billed?.serviceId ?? String(tc['model'] ?? dbCred?.default_model ?? '');
     if (!model) return { ok: false, output: {}, error: `路由未指定 model 且凭证 ${credName} 无默认模型` };
     const t0 = Date.now();
-    const streamingEnabled = !!ctx.stream && tc['streaming'] !== false;
+    const evidence = ctx.answerEvidence;
+    const strict = evidence?.policy === 'strict';
+    // Only a pure text knowledge turn can end here. Preserve business, paid and multimodal paths.
+    if (evidence?.state === 'clarify' && evidence.policy !== 'reference' && !evidence.passages.length
+      && !billed && !ctx.tools?.llmTools.length && !ctx.send && !ctx.toolsPrompt && !ctx.userImages?.length
+      && !ctx.userAudio?.length && !ctx.userFiles?.length) {
+      const checked = scopeClarification(ctx.userQuery ?? ctx.input);
+      ctx.audit?.('kb_answer', { ...answerDiagnostics(checked.text, evidence, checked), local_clarification: true });
+      return { ok: true, output: { text: checked.text }, usage: { duration_ms: Date.now() - t0 } };
+    }
+    const receipts = new Map<string, string>();
+    function withReceipt(text: string): string {
+      if (!strict || !text.trim()) return text;
+      const key = 'T' + (receipts.size + 1);
+      receipts.set(key, text);
+      return '【业务回执 ' + key + '】\n' + text;
+    }
+    // A draft or a rejected fragment must not escape via an earlier delta.
+    const streamingEnabled = !strict && !!ctx.stream && tc['streaming'] !== false;
     const emitStream = (event: Parameters<NonNullable<AdapterContext['stream']>>[0]) => {
       try { ctx.stream?.(event); } catch { /* 临时输出不能影响模型与任务权威链 */ }
     };
@@ -268,6 +287,7 @@ export const llmAdapter: TargetAdapter = {
     const replyHint = typeof ctx.metadata?.['reply_hint'] === 'string' ? String(ctx.metadata['reply_hint']).trim() : '';
     if (replyHint) sys += (sys ? '\n\n' : '') + replyHint;
 
+    if (evidence && evidence.policy !== 'reference') sys += '\n\n' + hostedAnswerInstructions(evidence);
     const messages: Array<Record<string, unknown>> = [];
     if (sys) messages.push({ role: 'system', content: sys });
 
@@ -660,13 +680,16 @@ export const llmAdapter: TargetAdapter = {
             });
             messages.push({
               role: 'user',
-              content: '系统补充：你刚才没有生成最终回复。请基于已有工具结果，用一句自然语言回答用户；如果查询失败，就直接说明暂时查不到，不要再重复调用同一个失败工具。',
+              content: strict ? '请按已有资料及回执生成符合要求的 JSON 对象，不要重复执行工具。'
+                : '系统补充：你刚才没有生成最终回复。请基于已有工具结果，用一句自然语言回答用户；如果查询失败，就直接说明暂时查不到，不要再重复调用同一个失败工具。',
             });
             round--;
             continue;
           }
           if (toolCallsUsed > 0) {
-            const fallback = emptyResponseFallback();
+            const checked = strict ? checkStrictAnswer('', evidence, receipts) : undefined;
+            const fallback = checked?.text ?? emptyResponseFallback();
+            if (evidence) ctx.audit?.('kb_answer', answerDiagnostics(fallback, evidence, checked));
             ctx.audit?.('llm_empty_response_fallback', {
               model,
               tool_calls: toolCallsUsed,
@@ -689,10 +712,13 @@ export const llmAdapter: TargetAdapter = {
             tool_calls_used: toolCallsUsed,
           });
         }
+        const checked = strict ? checkStrictAnswer(content, evidence, receipts) : undefined;
+        const text = checked?.text ?? content;
+        if (evidence) ctx.audit?.('kb_answer', answerDiagnostics(text, evidence, checked));
         return {
           ok: true,
           output: {
-            text: content, model,
+            text, model,
             ...(toolCallsUsed ? { tool_calls: toolCallsUsed } : {}),
             ...(visionCallsUsed ? { vision_calls: visionCallsUsed } : {}),
             ...budgetOutput(),
@@ -748,6 +774,7 @@ export const llmAdapter: TargetAdapter = {
             let args: Record<string, unknown> = {};
             try { args = JSON.parse(String(call?.function?.arguments ?? '{}')); } catch { /* 参数坏了：让 run 校验回流 */ }
             result = await SEND.run(args).catch((e) => ({ ok: false, text: `发送失败：${String(e).slice(0, 200)}` }));
+            if (result.ok && !SEND.executionUncertainty()) result = { ...result, text: withReceipt(result.text) };
           }
           messages.push({ role: 'tool', tool_call_id: call.id, content: result.text });
           continue;
@@ -859,7 +886,8 @@ export const llmAdapter: TargetAdapter = {
           try { args = JSON.parse(String(call?.function?.arguments ?? '{}')); } catch { /* 参数不是 JSON：以空参调用，让错误回流 */ }
           try {
             const out = await ctx.tools!.invoke(name, args);
-            result = { ok: out.ok, text: out.text };
+            const executed = out.ok && out.governance_state === 'executed' && out.dispatch !== 'not_dispatched';
+            result = { ok: out.ok, text: executed ? withReceipt(out.text) : out.text };
             failStreak.set(name, out.ok ? 0 : (failStreak.get(name) ?? 0) + 1);
           } catch (e) {
             // 审计 fail-closed 等运行时拒绝：以文本回流，模型自行向用户说明

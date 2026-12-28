@@ -1,6 +1,8 @@
 const EMBED_BATCH = 10; // DashScope text-embedding-v3/v4 单请求上限 10 条，按下限走最稳
 
 export interface EmbeddingRequestOptions {
+  /** Called only when the provider reports a token count, never inferred from characters. */
+  onUsage?: (tokens: number) => void;
   /** 单个 HTTP 批次的截止时间；不传时保持历史的无 transport 截止时间行为。 */
   requestTimeoutMs?: number;
 }
@@ -124,6 +126,9 @@ export async function embedViaApi(
         throw responseError();
       }
       out.push(...parseEmbeddingItems(payload, batch.length, dim));
+      const usage = (payload as { usage?: { total_tokens?: number; prompt_tokens?: number } }).usage;
+      const tokens = usage?.total_tokens ?? usage?.prompt_tokens;
+      if (typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0) options.onUsage?.(tokens);
     } catch (error) {
       if (error instanceof EmbeddingRequestError) throw error;
       if (controller?.signal.aborted) {

@@ -127,3 +127,16 @@ test('resolveSummaryCredential: 摘要复用 route target_config 的 llm 凭证'
   assert.equal(got?.credential.default_model, 'db-model');
   assert.equal(await resolveSummaryCredential({}, { llmCredentials: {} }, store({})), null);
 });
+
+test('rerank 凭证不会注入对话、输入子策略或摘要', async () => {
+  const touched: string[] = [];
+  const db = store({ sort: { ...dbMain, name: 'sort', kind: 'rerank' } }, touched);
+  const cfg = { llmCredentials: {} };
+  assert.equal(await resolveLlmCredential('sort', cfg, db), null);
+  assert.equal(await resolveSummaryCredential({ credential: 'sort' }, cfg, db), null);
+  const target = await injectLlmRuntimeCredentials({
+    credential: 'brain', input: { image: { credential: 'sort', model: 'image-model' } },
+  }, cfg, db);
+  assert.doesNotMatch(JSON.stringify(target), /_db_credential|db-key/);
+  assert.deepEqual(touched, []);
+});

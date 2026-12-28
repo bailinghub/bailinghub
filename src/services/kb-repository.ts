@@ -58,6 +58,8 @@ export interface KnowledgeRepository {
   markDocError(docId: number, error: string, now: string): Promise<void>;
   deleteDoc(kbId: string, docId: number): Promise<void>;
   listDocsByIds(docIds: number[]): Promise<KbDocContentRecord[]>;
+  /** Authoritative, current bodies. Stores without batch reads can use getDoc + getBase. */
+  listReadyDocuments?(kbId: string, docIds: number[]): Promise<KbDocRecord[]>;
   listIndexRows(kbId: string): Promise<KbIndexRecord[]>;
 }
 

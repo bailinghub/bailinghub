@@ -273,3 +273,16 @@ test('routeDeliveryConfig: 运行期只接受带 type 的送达配置', () => {
   });
   assert.equal(routeDeliveryConfig({ url: 'https://biz.example.com/cb' }), null);
 });
+
+test('answer policy is optional, validates enum and visibility, and only hosted models can enforce strict answers', async () => {
+  const current = { route_key: 'help', target: 'llm', target_config: { credential: 'demo' } };
+  const check = (input: Record<string, unknown>, target = 'llm') =>
+    validateRouteConfig({ ...current, target, knowledge: { kb_ids: ['main'], ...input } }, deps, defaults);
+  for (const answer_policy of ['reference', 'preferred', 'strict']) {
+    assert.equal(await check({ answer_policy, show_citations: false }), null);
+  }
+  for (const invalid of [false, 1, ['strict'], 'flexible', null]) assert.match((await check({ answer_policy: invalid }))!, /answer_policy/);
+  assert.match((await check({ show_citations: 'false' }))!, /show_citations/);
+  assert.match((await check({ answer_policy: 'strict' }, 'notify'))!, /严格依据/);
+  assert.equal(routeKnowledgeConfig({ kb_id: 'legacy' })?.answer_policy, undefined);
+});

@@ -101,6 +101,8 @@ Bootstrap 只逐字段抽取 `target_config.system_prompt`，再拼接可选 `ag
 
 同一 Agent Session + route + conversation + turn，以及同一 `user_message_id`，会冻结到同一个 `run_id` 和上下文快照；同键不同请求返回 `409`。服务端先读取本轮之前的 memory，再把用户可见消息追加到总账。
 
+路由开启知识回答策略后，服务端在已有的指令中提供依据要求。由外部 Agent 生成的回答需要宿主自行核实引用和实时结果。中枢的严格摘录核对仅适用于中枢托管的模型回复。检索与工具授权保持不变。
+
 支持[Agent知识按需协议](AGENT_KNOWLEDGE_API.md)的宿主可在turn请求显式添加 `knowledge_delivery: "on_demand"`，该选项计入同turn不可变请求哈希。服务端仅将补充知识正文改为有界提示，保留必要instructions、governance和memory；响应通过 `context.knowledge_delivery` 明确回显协议与模式。无该选项的旧客户端保持原有inline知识正文，自带chat/embed/widget不使用此选项。宿主不得自行删除未协商正文。
 
 能力搜索最多返回 12 个完整 typed tools，schema 为 `bailing.agent-capability-search.v1`。检索只在当前授权集内进行；任一工具源的 embedding 不可用时，整次搜索确定性退回 lexical 排序。

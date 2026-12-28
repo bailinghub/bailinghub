@@ -74,3 +74,38 @@ test('verifyCredentialConnection: 含空白的模型名失败时提示检查 API
   assert.match(got.message, /模型 ID 含空白字符/);
   assert.match(got.message, /\/models/);
 });
+
+test('verifyCredentialConnection: 专用重排凭证用合成片段验证索引与分数，不回显上游错误', async () => {
+  const check = { credential: { ...credential, kind: 'rerank' }, capability: 'rerank' } as const;
+  const ok = await verifyCredentialConnection(check, mockFetch((url, init) => {
+    assert.equal(url, 'https://llm.example.com/v1/rerank');
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.documents.length, 2);
+    assert.equal(body.model, credential.default_model);
+    return Response.json({ results: [{ index: 1, relevance_score: 0.1 }, { index: 0, relevance_score: 0.9 }], usage: { total_tokens: 36 } });
+  }));
+  assert.equal(ok.ok, true);
+  assert.equal(ok.endpoint, '/rerank');
+  assert.match(ok.message, /36 Token/);
+  const fail = await verifyCredentialConnection(check, mockFetch(() => new Response('confidential', { status: 401 })));
+  assert.equal(fail.ok, false);
+  assert.equal(fail.status, 401);
+  assert.doesNotMatch(JSON.stringify(fail), /confidential|llm.example.com|sk-test/);
+  const noResults = await verifyCredentialConnection(check, mockFetch(() => Response.json({ results: [] })));
+  assert.equal(noResults.ok, false);
+  assert.match(noResults.message, /重排响应无效/);
+});
+
+test('verifyCredentialConnection: 重排与其他凭证相互隔离，拒绝时零请求', async () => {
+  let count = 0;
+  const f = mockFetch(() => { count++; return Response.json({}); });
+  for (const kind of ['embedding', 'both', 'chat', undefined] as const) {
+    assert.equal((await verifyCredentialConnection({ credential: { ...credential, kind }, capability: 'rerank' }, f)).ok, false);
+  }
+  for (const capability of ['vision', 'chat', 'embedding'] as const) {
+    assert.equal((await verifyCredentialConnection({ credential: { ...credential, kind: 'rerank' }, capability }, f)).ok, false);
+  }
+  const disabled = { ...credential, kind: 'rerank', enabled: false } as const;
+  assert.equal((await verifyCredentialConnection({ credential: disabled, capability: 'rerank' }, f)).ok, false);
+  assert.equal(count, 0);
+});

@@ -113,7 +113,8 @@ const agentToolJobId = '223e4567-e89b-42d3-a456-426614174000';
 const incompleteAgentRunId = '323e4567-e89b-42d3-a456-426614174000';
 const incompleteAgentToolJobId = '423e4567-e89b-42d3-a456-426614174000';
 const conversationId = '523e4567-e89b-42d3-a456-426614174000';
-const conversationTurnId = 'demo-conversation-turn-1';
+const firstTurnId = 'demo-conversation-turn-1';
+const conversationTurnId = 'demo-conversation-turn-2';
 const conversationUser = '对比演示账户 A、B，只更新 A 的资料。';
 const conversationReply = '账户 A 更新成功；账户 B 的审批已通过，仍需客户端继续处理。';
 const conversationMembers = ['A', 'B'].map((label, index) => ({
@@ -126,20 +127,24 @@ const conversation = {
   conversation_id: conversationId,
   client_archive_id: '723e4567-e89b-42d3-a456-426614174000',
   client_conversation_id: 'demo-client-conversation',
-  first_user_preview: conversationUser,
+  first_user_preview: '有哪些演示账户？',
   client_app_id: 'demo-app',
   route_key: 'demo_support',
   state: 'ready',
   member_count: 2,
   confirmed_count: 2,
-  last_sequence: 6,
-  message_count: 2,
-  turn_count: 1,
+  last_sequence: 10,
+  message_count: 4,
+  turn_count: 2,
   last_turn_status: 'completed',
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };
 const conversationEvents = [
+  { kind: 'turn_start', client_turn_id: firstTurnId },
+  { kind: 'user_message', client_turn_id: firstTurnId, content: conversation.first_user_preview },
+  { kind: 'assistant_message', client_turn_id: firstTurnId, content: '演示账户 A 和 B。' },
+  { kind: 'turn_end', client_turn_id: firstTurnId, status: 'completed' },
   { kind: 'turn_start' },
   { kind: 'user_message', content: conversationUser },
   { kind: 'run_link', run_id: agentRunId, member_session_id: conversationMembers[0].session_id, thread_id: 2 },
@@ -957,14 +962,19 @@ try {
 
   await page.getByRole('menuitem', { name: '任务', exact: true }).click();
   const auditList = page.locator('aside[aria-label="会话列表"]');
+  const conversationSearch = auditList.getByRole('textbox', { name: '筛选已加载的会话' });
+  await conversationSearch.fill('只更新 A');
   await auditList.getByRole('button', { name: new RegExp(conversationUser) }).click();
+  await conversationSearch.clear();
   const auditTurn = page.locator(`section[data-turn-id="${conversationTurnId}"]`);
   await expectVisible(page, conversationReply);
+  assert.equal(await page.locator('.conversationHeader .detailTitle h2').innerText(), conversationUser);
+  assert.equal(await page.locator(`section[data-turn-id="${firstTurnId}"] .userMessage .messageText`).innerText(), conversation.first_user_preview);
   if (await auditTurn.locator('.userMessage .messageText').innerText() !== conversationUser ||
       await auditTurn.locator('.assistantMessage .messageText').innerText() !== conversationReply) {
     throw new Error('客户端对话必须展示原始可见正文，不能以授权执行摘要替代');
   }
-  await expectVisible(page, '已接收 1 轮 / 2 条消息');
+  await expectVisible(page, '已接收 2 轮 / 4 条消息');
   await expectVisible(page, '旧历史或未同步内容可能缺失');
   if (await auditTurn.locator('.authorizationRun').count() !== 2) throw new Error('本轮应保留两项独立授权执行');
   const accountA = auditTurn.locator(`[data-run-id="${agentRunId}"]`);

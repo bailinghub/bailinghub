@@ -2,8 +2,8 @@
   <el-card shadow="never">
     <template #header>
       <div class="head"><b>模型凭证</b> <HelpTip title="模型凭证是什么">
-          <p>中枢调用外部模型服务的出站凭证。路由大脑、图片理解、语音转写、文件理解、知识库向量化都只按凭证名引用，API Key 不进入业务配置。</p>
-          <p>一条凭证只定义一个主用途：生成/理解，或向量化。若同一个平台 Key 同时用于两类场景，建议建两条凭证，分别设置默认模型。</p>
+          <p>中枢调用模型服务时按凭证名取用密钥，API Key 不进入业务配置。</p>
+          <p>生成与理解、向量化、知识重排分别建凭证。同一平台允许复用密钥时，也请按用途分别选择默认模型。</p>
         </HelpTip>
         <el-button v-if="canWrite" type="primary" style="margin-left: auto" @click="openCreate">新建凭证</el-button></div>
     </template>
@@ -24,7 +24,10 @@
       <el-table-column label="能力与模型" min-width="230">
         <template #default="{ row }">
           <div class="cred-stack">
-            <el-tag effect="plain" type="info">{{ KIND[row.kind] || row.kind }}</el-tag>
+            <div>
+              <el-tag effect="plain" type="info">{{ KIND[row.kind] || row.kind }}</el-tag>
+              <el-tag v-if="row.enabled === false" type="warning" effect="plain">已停用</el-tag>
+            </div>
             <code>{{ row.default_model || '未设置默认模型' }}</code>
           </div>
         </template>
@@ -40,7 +43,7 @@
       <el-table-column label="最近使用" width="140"><template #default="{ row }"><span class="muted">{{ lastUsedLabel(row.last_used_at) }}</span></template></el-table-column>
       <el-table-column width="160" align="right">
         <template #default="{ row }">
-          <el-button link type="primary" v-if="canWrite" @click="openVerify(row)">验证</el-button>
+          <el-button link type="primary" v-if="canWrite" :disabled="row.enabled === false || !!listError" @click="openVerify(row)">验证</el-button>
           <el-button v-if="canWrite" link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-popconfirm v-if="canWrite" title="删除该凭证？引用它的路由/知识库会立即失效。" width="250" @confirm="del(row.name)">
             <template #reference><el-button link type="danger">删</el-button></template>
@@ -74,39 +77,42 @@
       </el-form-item>
       <el-form-item>
         <template #label>{{ fieldTitle('kind', '用途') }} <HelpTip title="用途怎么选">
-          <p>{{ fieldDesc('kind', '这把密钥主要用于生成/理解类模型，或向量化模型。') }}</p>
-          <p>这里选的是这条<b>凭证记录的主用途</b>，不是平台 API Key 的全部能力。一个平台 Key 可能同时能调对话和向量模型，但一条凭证只能有一个默认模型，因此不建议混在一条里。</p>
-          <p>• <b>生成/理解类</b>：文本对话、图片理解、语音转写/音频理解、文件/长文档理解，属于让模型“理解输入并生成结果”的通道；</p>
-          <p>• <b>向量化</b>：知识库与工具语义检索使用的 embedding，走 <code>/embeddings</code>，是另一条通道。</p>
-          <p>如果同一个 API Key 两边都要用，建两条凭证即可，例如 <code>dashscope-main</code> 和 <code>dashscope-embedding</code>，Base URL 与 API Key 可以相同，但默认模型和引用位置分开。</p>
+          <p><b>生成/理解类</b>用于文本、图片、音频和文件理解。</p>
+          <p><b>向量化</b>用于知识库和工具语义检索。</p>
+          <p><b>重排</b>用于给知识库检索到的片段重新排序。请先确认服务商可以接收问题和候选片段。保存后可在「触发路由」的「知识」中选择。</p>
           <p v-if="capHint">{{ capHint }}</p>
         </HelpTip></template>
-        <el-radio-group v-model="credKind" class="kind-radios" @change="form.default_model = ''">
+        <el-radio-group v-model="credKind" class="kind-radios" @change="resetModel">
           <el-radio value="chat">生成/理解类</el-radio>
           <el-radio value="embedding">向量化</el-radio>
+          <el-radio value="rerank">重排</el-radio>
+          <el-radio v-if="original?.kind === 'both'" value="both">复合凭证</el-radio>
         </el-radio-group>
       </el-form-item>
         </el-tab-pane>
         <el-tab-pane label="连接与模型" name="connection">
       <el-form-item>
         <template #label>{{ fieldTitle('base_url', 'Base URL') }} <span v-if="fieldRequired('base_url')" class="field-required">*</span> <HelpTip :title="fieldTitle('base_url', 'Base URL')">
-          <p>{{ fieldDesc('base_url', '模型服务的 OpenAI 兼容接口前缀。') }}</p>
-          <p>选平台会自动填入默认值；多地域或代理网关可按需修改。</p>
+          <template v-if="credKind === 'rerank'">
+            <p>通用重排服务填写 HTTPS 前缀，中枢自动追加 <code>/rerank</code>。也可填写完整重排地址。</p>
+            <p>百炼保留预填地址即可，中枢会调用同一主机的原生重排接口。本机 HTTP 需明确填写回环地址和端口。</p>
+          </template>
+          <p v-else>{{ fieldDesc('base_url', '模型服务的 OpenAI 兼容接口前缀。') }}</p>
         </HelpTip></template>
         <el-input v-model="form.base_url" name="model-service-base-url" type="url" autocomplete="off" placeholder="https://…/v1" class="mono" />
       </el-form-item>
       <el-form-item>
-        <template #label>{{ fieldTitle('api_key', 'API Key') }} <span v-if="fieldRequired('api_key')" class="field-required">*</span> <HelpTip :title="fieldTitle('api_key', 'API Key')">
+        <template #label>{{ fieldTitle('api_key', 'API Key') }} <span v-if="!editing || mustReplaceKey" class="field-required">*</span> <HelpTip :title="fieldTitle('api_key', 'API Key')">
           <p>{{ fieldDesc('api_key', '中枢出站调用模型服务时使用的密钥。') }}</p>
-          <p>编辑时留空表示保留原值；保存后列表只显示掩码。</p>
+          <p>编辑时可留空保留原值。切换到或离开重排用途、修改重排地址时需要重新填写。</p>
         </HelpTip></template>
-        <el-input v-model="form.api_key" name="model-service-api-key" type="password" show-password autocomplete="new-password" />
+        <el-input v-model="form.api_key" name="model-service-api-key" type="password" show-password autocomplete="new-password"
+          :placeholder="mustReplaceKey ? '重排用途或地址已变更，请重新填写' : editing ? '留空保留原密钥' : '填写 API Key'" />
       </el-form-item>
       <el-form-item>
         <template #label>{{ fieldTitle('default_model', '默认模型') }} <HelpTip :title="fieldTitle('default_model', '默认模型')">
-          <p>{{ fieldDesc('default_model', '路由或知识库未显式指定模型时使用的默认模型。') }}</p>
-          <p>生成/理解凭证建议填一个常用文本模型，向量化凭证必须填 embedding 模型。</p>
-          <p>视觉、语音、文件等专项模型可在「触发路由」里按场景单独覆盖；这里的默认模型只是兜底。</p>
+          <p v-if="credKind === 'rerank'">选择重排凭证时会预填这个模型，可改为同一服务支持的其他模型。修改默认值不会覆盖路由已保存的选择。</p>
+          <p v-else>{{ fieldDesc('default_model', '路由或知识库未显式指定模型时使用的默认模型。') }}</p>
           <p v-if="curProvider?.freeModel">该平台模型较多，部分模型可能需要接入点 ID；列表只提供常用建议，也可直接手填。</p>
         </HelpTip></template>
         <el-select v-model="form.default_model" filterable allow-create default-first-option clearable style="width: 100%"
@@ -120,6 +126,7 @@
       </el-form-item>
         </el-tab-pane>
         <el-tab-pane label="发布" name="publish">
+      <el-form-item label="启用"><el-switch v-model="form.enabled" /></el-form-item>
       <el-form-item>
         <template #label>{{ fieldTitle('description', '说明') }} <HelpTip :title="fieldTitle('description', '说明')">
           <p>{{ fieldDesc('description', '给后台管理员看的补充备注。') }}</p>
@@ -145,21 +152,24 @@
         </div>
       </el-form-item>
       <el-form-item label="验证类型">
-        <el-radio-group v-model="verifyForm.capability" @change="onVerifyCapabilityChange">
-          <el-radio value="chat">文本对话</el-radio>
-          <el-radio value="vision">图片理解</el-radio>
-          <el-radio value="embedding">向量化</el-radio>
+        <el-radio-group v-model="verifyForm.capability" :disabled="verifying" @change="onVerifyCapabilityChange">
+          <el-radio v-if="verifyForm.kind === 'rerank'" value="rerank">重排</el-radio>
+          <template v-else>
+            <el-radio value="chat">文本对话</el-radio>
+            <el-radio value="vision">图片理解</el-radio>
+            <el-radio value="embedding">向量化</el-radio>
+          </template>
         </el-radio-group>
       </el-form-item>
       <el-form-item label="验证模型">
-        <el-select v-model="verifyForm.model" filterable allow-create default-first-option clearable style="width: 100%"
+        <el-select v-model="verifyForm.model" :disabled="verifying" filterable allow-create default-first-option clearable style="width: 100%" @change="verifyResult = null"
           :placeholder="verifyModelGroups.length ? '选择或手填模型名' : '手填模型名'">
           <el-option-group v-for="g in verifyModelGroups" :key="g.label" :label="g.label">
             <el-option v-for="mname in g.models" :key="mname" :value="mname" :label="g.tag ? mname + '  · ' + g.tag : mname" />
           </el-option-group>
         </el-select>
         <el-alert v-if="modelIdHasWhitespace(verifyForm.model)" type="warning" :closable="false" show-icon class="model-id-alert"
-          title="当前值含空白字符。少数自建服务可能允许，但公共模型通常要求精确的机器 ID。" />
+          :title="verifyForm.kind === 'rerank' ? '重排模型 ID 不能含空白字符。' : '当前值含空白字符，请核对平台给出的模型 ID。'" />
       </el-form-item>
       <el-alert v-if="verifyResult" :type="verifyResult.ok ? 'success' : 'error'" :closable="false" show-icon>
         <template #title>{{ verifyResult.ok ? '验证通过' : '验证失败' }}</template>
@@ -188,11 +198,12 @@ import { api } from '../request';
 import { fmtTime } from '../util';
 import { LLM_PROVIDERS, CUSTOM_PROVIDER, detectProvider } from '../llm-catalog';
 import HelpTip from '../components/HelpTip.vue';
+import { validRankerModel } from '../knowledge-retrieval';
 import { useUnsavedForm } from '../use-unsaved-form';
 import { useMe } from '../store';
 import { schemaDescription, schemaRequired, schemaTitle, useConfigSchema } from '../schema';
 
-const KIND: Record<string, string> = { both: '复合凭证', chat: '生成/理解', embedding: '向量化' };
+const KIND: Record<string, string> = { both: '复合凭证', chat: '生成/理解', embedding: '向量化', rerank: '重排' };
 const CUSTOM = CUSTOM_PROVIDER;
 const providers = LLM_PROVIDERS;
 const credentialSchema = useConfigSchema('credential');
@@ -201,7 +212,7 @@ const canWrite = computed(() => me.can('credentials:write'));
 const saveError = ref('');
 const list = ref<any[]>([]);
 const listLoading = ref(false), listError = ref('');
-const { keyword: listQuery, focus: listFocus, rows: locatedRows, returnTo: listReturnTo, clear: clearListLocation } = useListLocation(list, { id: r => String(r.name), text: r => `${r.name} ${r.kind || ""}` });
+const { keyword: listQuery, focus: listFocus, rows: locatedRows, returnTo: listReturnTo, clear: clearListLocation } = useListLocation(list, { id: r => String(r.name), text: r => `${r.name} ${r.kind || ""} ${KIND[r.kind] || ""} ${r.default_model || ""}` });
 const open = ref(false);
 const editing = ref(false);
 const saving = ref(false);
@@ -209,7 +220,7 @@ const verifyOpen = ref(false);
 const verifying = ref(false);
 const verifyResult = ref<any | null>(null);
 const credFormTab = ref<'basic' | 'connection' | 'publish'>('basic');
-const blank = { name: '', platform: 'dashscope', base_url: '', api_key: '', default_model: '', description: '' };
+const blank = { name: '', platform: 'dashscope', base_url: '', api_key: '', default_model: '', description: '', enabled: true };
 const form = reactive({ ...blank });
 const formGuard = useUnsavedForm({ active: () => open.value, saving: () => saving.value, snapshot: () => ({ form, kind: credKind.value }), name: '模型凭证配置' });
 async function closeForm(): Promise<void> { if (await formGuard.confirmLeave()) open.value = false; }
@@ -219,12 +230,15 @@ const verifyForm = reactive({
   base_url: '',
   kind: 'chat',
   platform: 'dashscope',
-  capability: 'chat' as 'chat' | 'vision' | 'embedding',
+  capability: 'chat' as 'chat' | 'vision' | 'embedding' | 'rerank',
   model: '',
   default_model: '',
 });
-// 一条凭证记录只服务一个主通道；同一平台 Key 可建两条凭证分别用于生成/理解与向量化。
-const credKind = ref<'chat' | 'embedding'>('chat');
+const credKind = ref<'chat' | 'embedding' | 'rerank' | 'both'>('chat');
+const original = ref<{ kind: string; base_url: string } | null>(null);
+const mustReplaceKey = computed(() => !!original.value
+  && (original.value.kind === 'rerank' || credKind.value === 'rerank')
+  && (original.value.kind !== credKind.value || original.value.base_url !== form.base_url.trim()));
 
 function fieldTitle(field: string, fallback: string): string {
   return schemaTitle(credentialSchema.schema.value, field, fallback);
@@ -245,12 +259,17 @@ const modelGroups = computed(() => {
   const p = curProvider.value;
   if (!p) return [] as Array<{ label: string; tag?: string; models: string[] }>;
   const g: Array<{ label: string; tag?: string; models: string[] }> = [];
-  if (credKind.value === 'chat') {
+  if (credKind.value === 'rerank') {
+    if (p.rerank?.length) g.push({ label: '重排', models: p.rerank });
+    return g;
+  }
+  if (credKind.value === 'chat' || credKind.value === 'both') {
     if (p.chat?.length) g.push({ label: '文本对话 / 推理', models: p.chat });
     if (p.vision?.length) g.push({ label: '视觉理解 / 图片输入', tag: '图片', models: p.vision });
     if (p.audio?.length) g.push({ label: '语音转写 / 音频理解', tag: '语音', models: p.audio });
     if (p.file?.length) g.push({ label: '文件 / 长文档理解', tag: '文件', models: p.file });
-  } else if (p.embedding?.length) {
+  }
+  if (credKind.value !== 'chat' && p.embedding?.length) {
     g.push({ label: '向量化', models: p.embedding });
   }
   return g;
@@ -259,7 +278,9 @@ const verifyModelGroups = computed(() => {
   const p = providers.find((x) => x.id === verifyForm.platform);
   if (!p) return [] as Array<{ label: string; tag?: string; models: string[] }>;
   const g: Array<{ label: string; tag?: string; models: string[] }> = [];
-  if (verifyForm.capability === 'embedding') {
+  if (verifyForm.capability === 'rerank') {
+    if (p.rerank?.length) g.push({ label: '重排', models: p.rerank });
+  } else if (verifyForm.capability === 'embedding') {
     if (p.embedding?.length) g.push({ label: '向量化', models: p.embedding });
   } else if (verifyForm.capability === 'vision') {
     if (p.vision?.length) g.push({ label: '视觉理解 / 图片输入', tag: '图片', models: p.vision });
@@ -278,29 +299,19 @@ const capHint = computed(() => {
   const msgs: string[] = [];
   if (credKind.value === 'chat' && !(p.chat?.length || p.vision?.length || p.audio?.length || p.file?.length)) msgs.push('该平台预设无生成/理解类模型');
   if (credKind.value === 'embedding' && !(p.embedding?.length)) msgs.push('该平台预设无向量模型（如确有可手填模型名）');
+  if (credKind.value === 'rerank' && !p.rerank?.length) msgs.push('请确认平台支持重排接口并填写模型名');
   return msgs.join('；');
 });
-function hasChatModels(p: (typeof providers)[number]): boolean {
-  return !!(p.chat?.length || p.vision?.length || p.audio?.length || p.file?.length);
-}
-function looksEmbeddingModel(model: string): boolean {
-  const v = model.toLowerCase();
-  return v.includes('embedding') || v.includes('embed') || v.includes('bge');
-}
 function modelIdHasWhitespace(model: unknown): boolean {
   return /\s/u.test(String(model ?? '').trim());
 }
-// 选平台：带出 base_url + 按平台能力给一个合理默认用途。若两类都支持，默认生成/理解；向量化可另建凭证。
-function applyPlatformCaps(): void {
-  const p = curProvider.value;
-  if (!p) { credKind.value = 'chat'; return; }
-  credKind.value = hasChatModels(p) ? 'chat' : 'embedding';
+function resetModel(): void {
+  form.default_model = credKind.value === 'rerank' ? curProvider.value?.rerank?.[0] || '' : '';
 }
 function onPlatform(): void {
   const p = curProvider.value;
   if (p) form.base_url = p.base_url; // 选平台自动带 base_url（自定义不动）
-  form.default_model = '';            // 平台变了模型清空，避免串台
-  applyPlatformCaps();
+  resetModel();
 }
 
 async function load(): Promise<void> {
@@ -313,15 +324,16 @@ async function load(): Promise<void> {
   finally { listLoading.value = false; }
 }
 
-function openCreate(): void { if (!canWrite.value || saving.value || open.value) return; editing.value = false; credFormTab.value = 'basic'; Object.assign(form, { ...blank }); onPlatform(); saveError.value = ''; formGuard.begin(); open.value = true; }
+function openCreate(): void { if (!canWrite.value || saving.value || open.value) return; editing.value = false; original.value = null; credKind.value = 'chat'; credFormTab.value = 'basic'; Object.assign(form, { ...blank }); onPlatform(); saveError.value = ''; formGuard.begin(); open.value = true; }
 function openEdit(row: any): void { if (!canWrite.value || saving.value || open.value || listError.value) return;
   editing.value = true;
   credFormTab.value = 'basic';
   Object.assign(form, {
     name: row.name, platform: detectProvider(row.base_url || ''),
-    base_url: row.base_url, api_key: '', default_model: row.default_model || '', description: row.description || '',
+    base_url: row.base_url, api_key: '', default_model: row.default_model || '', description: row.description || '', enabled: row.enabled !== false,
   });
-  credKind.value = row.kind === 'embedding' || (row.kind === 'both' && looksEmbeddingModel(row.default_model || '')) ? 'embedding' : 'chat';
+  credKind.value = row.kind || 'chat';
+  original.value = { kind: credKind.value, base_url: form.base_url };
   saveError.value = ''; formGuard.begin(); open.value = true;
 }
 function defaultVerifyModel(): string {
@@ -335,7 +347,7 @@ function openVerify(row: any): void {
     base_url: row.base_url || '',
     kind: row.kind || 'chat',
     platform: detectProvider(row.base_url || ''),
-    capability: row.kind === 'embedding' ? 'embedding' : 'chat',
+    capability: row.kind === 'embedding' || row.kind === 'rerank' ? row.kind : 'chat',
     model: row.default_model || '',
     default_model: row.default_model || '',
   });
@@ -349,7 +361,11 @@ function onVerifyCapabilityChange(): void {
 }
 async function runVerify(): Promise<void> {
   if (!canWrite.value || verifying.value) return;
-  if (!verifyForm.model.trim()) { ElMessage.error('请先填写要验证的模型名'); return; }
+  if (!verifyForm.model?.trim()) { ElMessage.error('请先填写要验证的模型名'); return; }
+  if (verifyForm.kind === 'rerank' && !validRankerModel(verifyForm.model.trim())) {
+    ElMessage.error('重排模型名最多 128 个字符，不能含空白或控制字符。');
+    return;
+  }
   verifying.value = true;
   verifyResult.value = null;
   try {
@@ -369,6 +385,16 @@ async function save(): Promise<void> {
   if (!canWrite.value || saving.value) return;
   saveError.value = '';
   const kind = credKind.value;
+  if (mustReplaceKey.value && !form.api_key.trim()) {
+    credFormTab.value = 'connection';
+    saveError.value = '重排用途或连接地址已更改，请重新填写 API Key。';
+    return;
+  }
+  if (kind === 'rerank' && form.default_model?.trim() && !validRankerModel(form.default_model.trim(), 64)) {
+    credFormTab.value = 'connection';
+    saveError.value = '重排凭证的默认模型名最多 64 个字符，不能含空白或控制字符。';
+    return;
+  }
   if (modelIdHasWhitespace(form.default_model)) {
     try {
       await ElMessageBox.confirm(
@@ -383,8 +409,7 @@ async function save(): Promise<void> {
   if (!canWrite.value || saving.value || !open.value) return;
   saving.value = true;
   try {
-    // platform 仅 UI 辅助，不入库；存的还是 name/kind/base_url/api_key/default_model/description
-    const body = { name: form.name, kind, base_url: form.base_url, api_key: form.api_key, default_model: form.default_model, description: form.description };
+    const body = { name: form.name, kind, base_url: form.base_url, api_key: form.api_key, default_model: form.default_model?.trim() || '', description: form.description, enabled: form.enabled };
     await api('/admin/api/credentials', { method: 'POST', body: JSON.stringify(body) });
     ElMessage.success('已保存（key 不再回显完整值）'); formGuard.markSaved(); open.value = false; await load();
   } catch (e) { saveError.value = `未能确认保存成功：${(e as Error).message}。输入已保留，请核对后重试。`; }

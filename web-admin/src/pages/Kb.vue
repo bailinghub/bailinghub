@@ -25,7 +25,9 @@
           <template #header>
             <div class="card-head">
               <span><b>{{ cur.name }}</b><span class="muted" style="margin-left:10px">{{ cur.credential }} · {{ cur.model }}（{{ cur.dim }}维）</span></span>
-              <span>
+              <span class="kb-actions">
+                <el-button type="primary" plain :disabled="cur.enabled === false" @click="compareOpen = true">检索对比</el-button>
+                <el-button v-if="s.can('routes:read') && s.hasModule('routes')" @click="routePreview = true">路由试查</el-button>
                 <el-button @click="openDocs('knowledge')">开发文档</el-button>
                 <el-button v-if="s.can('kb:write')" @click="openSettings">库设置</el-button>
                 <el-button v-if="s.can('kb:write')" type="primary" @click="openDocForm">添加文档</el-button>
@@ -36,6 +38,20 @@
             </div>
           </template>
 
+          <div class="index-state">
+            <span>向量索引 <b>{{ cur.chunk_count }}</b> 段</span>
+            <span v-if="!docsError && !docsLoading">就绪文档 <b>{{ docs.filter(d => d.status === 'ready').length }}</b> / {{ docs.length }}</span>
+            <span>关键词索引
+              <el-tag effect="plain" :type="cur.keyword_index?.status === 'ready' ? 'success' : cur.keyword_index?.status === 'limited' ? 'warning' : 'info'">
+                {{ keywordState(cur.keyword_index) }}
+              </el-tag>
+              <HelpTip title="关键词索引">
+                <p>首次混合检索或对比时按需构建，文档变化后会重新构建。向量检索可以独立使用。</p>
+                <p>超出容量时保留向量检索结果。暂停使用的知识库不能执行检索对比。</p>
+                <p v-if="cur.keyword_index?.updated_at">最近构建于 {{ fmtTime(cur.keyword_index.updated_at) }}</p>
+              </HelpTip>
+            </span>
+          </div>
           <el-alert v-if="docsError" :title="docsError" type="error" :closable="false" show-icon><el-button link @click="loadDocs">重试</el-button></el-alert>
           <el-empty v-else-if="!docsLoading && !docs.length" description="还没有文档">
             <el-button v-if="s.can('kb:write')" type="primary" @click="openDocForm">添加第一篇</el-button>
@@ -138,18 +154,20 @@
         </el-card>
 
         <el-card shadow="never" class="block">
-          <template #header><div class="card-head"><span><b>命中测试</b> <HelpTip title="命中测试是什么"><p>输入一个用户会问的问题，看检索回什么。</p></HelpTip></span></div></template>
+          <template #header><div class="card-head"><span><b>命中测试</b> <HelpTip title="命中测试是什么">
+            <p>查看前 5 段向量结果，包含低相关度片段，方便选择阈值。用本页顶部的「检索对比」比较设定阈值后的效果。</p>
+          </HelpTip></span></div></template>
           <div class="hit-form">
-            <el-input v-model="hitQuery" placeholder="如：如何修改账号权限" clearable @keyup.enter="hitTest" />
+            <el-input v-model="hitQuery" placeholder="如：如何修改账号权限" clearable maxlength="2000" @keyup.enter="hitTest" />
             <el-button type="primary" :loading="hitLoading" @click="hitTest">测试</el-button>
           </div>
           <div v-if="hits !== null" class="hits">
             <el-empty v-if="!hits.length" description="没有命中：库是空的，或问题与库内资料无关" :image-size="60" />
             <div v-for="(h, i) in hits" :key="i" class="hit">
               <div class="hit-head">
-                <el-progress :percentage="Math.round(h.score * 100)" :stroke-width="6" :show-text="false" class="hit-bar" />
+                <el-progress :percentage="Math.max(0, Math.min(100, Math.round(h.score * 100)))" :stroke-width="6" :show-text="false" class="hit-bar" />
                 <span class="hit-score mono">{{ h.score }}</span>
-                <span class="muted">{{ h.title }} #{{ h.seq }}</span>
+                <span class="muted">{{ h.title }} · 第 {{ h.seq + 1 }} 段</span>
               </div>
               <pre class="hit-content">{{ h.content }}</pre>
             </div>
@@ -158,6 +176,12 @@
       </template>
     </div>
   </div>
+
+  <KnowledgeComparison v-if="cur && compareOpen" :key="cur.kb_id" v-model="compareOpen"
+    :kb-id="cur.kb_id" :name="cur.name" :initial-query="hitQuery" :credentials="rankers"
+    @refresh="loadCredentials" @index="updateIndex" />
+  <KnowledgeRouteComparison v-if="cur && routePreview" :key="'route:' + cur.kb_id" :initial-kb="cur.kb_id"
+    :initial-query="hitQuery" :bases="bases" @close="routePreview = false" />
 
   <!-- 建知识库（≥4 字段 → 抽屉，DESIGN.md §6） -->
   <el-drawer v-model="createOpen" title="建知识库" size="420px" :before-close="createGuard.beforeClose">
@@ -351,11 +375,14 @@ import { api } from '../request';
 import { openDoc } from '../docs';
 import { fmtTime } from '../util';
 import HelpTip from '../components/HelpTip.vue';
+import KnowledgeComparison from '../components/KnowledgeComparison.vue';
+import KnowledgeRouteComparison from '../components/KnowledgeRouteComparison.vue';
+import { enabledRankers, keywordState, type KeywordIndex, type ModelChoice } from '../knowledge-retrieval';
 import ListLocationBar from '../components/ListLocationBar.vue';
 import { useListLocation } from '../use-list-location';
 import { patchTaskQuery, queryText } from '../task-page-location';
 
-interface KbBase { kb_id: string; name: string; credential: string; model: string; dim: number; enabled: boolean; description?: string; writers?: string[]; doc_count: number; chunk_count: number }
+interface KbBase { kb_id: string; name: string; credential: string; model: string; dim: number; enabled: boolean; description?: string; writers?: string[]; doc_count: number; chunk_count: number; keyword_index?: KeywordIndex }
 interface KbDoc { doc_id: number; source_key?: string; title: string; status: string; error?: string; chunk_count: number; created_at: string }
 interface Hit { score: number; content: string; title: string; seq: number }
 
@@ -371,6 +398,13 @@ let basesGeneration = 0, docsGeneration = 0, dsGeneration = 0, hitGeneration = 0
 const cur = ref<KbBase | null>(null);
 const docs = ref<KbDoc[]>([]);
 const credOptions = ref<string[]>([]);
+const rankers = ref<ModelChoice[]>([]);
+const compareOpen = ref(false);
+const routePreview = ref(false);
+let credentialsGeneration = 0;
+function updateIndex(kbId: string, index: KeywordIndex): void {
+  if (cur.value?.kb_id === kbId) cur.value.keyword_index = index;
+}
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
 const createOpen = ref(false);
@@ -452,6 +486,7 @@ onBeforeRouteUpdate(async (to, from) => {
 const hitQuery = ref('');
 const hitLoading = ref(false);
 const hits = ref<Hit[] | null>(null);
+watch(hitQuery, () => { ++hitGeneration; hits.value = null; hitLoading.value = false; }, { flush: 'sync' });
 
 function docStatusLabel(status: string): string {
   if (status === 'ready') return '就绪';
@@ -517,6 +552,8 @@ async function applyKbLocation(keepCur = true): Promise<void> {
     ? locatedBases.value.find(b => b.kb_id === requestedKb.value) ?? null
     : (keepCur ? locatedBases.value.find(b => b.kb_id === cur.value?.kb_id) : undefined) ?? locatedBases.value[0] ?? null;
   if (cur.value?.kb_id === next?.kb_id) { cur.value = next; return; }
+  compareOpen.value = false;
+  routePreview.value = false;
   cur.value = next;
   ++docsGeneration; ++dsGeneration; ++hitGeneration;
   if (pollTimer) clearTimeout(pollTimer);
@@ -542,11 +579,13 @@ async function loadDocs(): Promise<void> {
     const result = await api<KbDoc[]>(`/admin/api/kb/${encodeURIComponent(kbId)}/docs`);
     if (generation !== docsGeneration || cur.value?.kb_id !== kbId) return;
     if (!Array.isArray(result)) throw new Error('文档列表返回格式异常');
+    const wasEmbedding = docs.value.some(d => d.status === 'embedding');
     docs.value = result;
     // 只为当前库的最新请求安排轮询，旧库结果不能覆盖新库。
     if (result.some(d => d.status === 'embedding')) pollTimer = setTimeout(() => {
       if (generation === docsGeneration && cur.value?.kb_id === kbId) void loadDocs();
     }, 2000);
+    else if (wasEmbedding) void loadBases();
   } catch (e) {
     if (generation === docsGeneration && cur.value?.kb_id === kbId) docsError.value = (e as Error).message || '文档读取失败';
   } finally {
@@ -760,8 +799,9 @@ async function dsDel(row: KbDs): Promise<void> {
 
 async function hitTest(): Promise<void> {
   const kbId = cur.value?.kb_id;
-  if (!kbId || !hitQuery.value.trim()) return;
+  if (!kbId || !hitQuery.value.trim() || hitLoading.value) return;
   const generation = ++hitGeneration;
+  hits.value = null;
   hitLoading.value = true;
   try {
     const r = await api<{ hits: Hit[] }>(`/admin/api/kb/${encodeURIComponent(kbId)}/hittest`, {
@@ -777,19 +817,28 @@ async function hitTest(): Promise<void> {
 
 watch([() => route.query.kb, listFocus, listQuery], () => { void applyKbLocation(); });
 
-onMounted(async () => {
-  await loadBases();
+async function loadCredentials(): Promise<void> {
   // 凭证下拉仅在有权限时加载；无权限（kb_editor）退化为手填
-  if (s.can('credentials:read')) {
-    try { credOptions.value = (await api<Array<{ name: string; kind: string }>>('/admin/api/credentials'))
-      .filter((c) => c.kind !== 'chat').map((c) => c.name); } catch { /* 可选 */ }
+  if (!s.can('credentials:read')) return;
+  const generation = ++credentialsGeneration;
+  try {
+    const credentials = await api<ModelChoice[]>('/admin/api/credentials');
+    if (generation !== credentialsGeneration) return;
+    credOptions.value = credentials.filter(c => c.kind === 'embedding' || c.kind === 'both').map(c => c.name);
+    rankers.value = enabledRankers(credentials);
+  } catch {
+    if (generation === credentialsGeneration) ElMessage.warning('凭证列表读取失败，请刷新后再选择重排凭证。');
   }
+}
+
+onMounted(async () => {
+  await Promise.all([loadBases(), loadCredentials()]);
   // 可写接入方下拉（kb_editor 无 clients 权限时隐藏该项，白名单仍可由 admin 维护）
   if (s.can('clients:read')) {
     try { clientOptions.value = await api<Array<{ app_id: string; name: string }>>('/admin/api/clients'); } catch { /* 可选 */ }
   }
 });
-onUnmounted(() => { ++fileGeneration; ++dsTestGeneration; ++basesGeneration; ++docsGeneration; ++dsGeneration; ++hitGeneration; if (pollTimer) clearTimeout(pollTimer); if (dsPollTimer) clearTimeout(dsPollTimer); });
+onUnmounted(() => { ++fileGeneration; ++dsTestGeneration; ++basesGeneration; ++docsGeneration; ++dsGeneration; ++hitGeneration; ++credentialsGeneration; if (pollTimer) clearTimeout(pollTimer); if (dsPollTimer) clearTimeout(dsPollTimer); });
 </script>
 
 <style scoped>
@@ -803,7 +852,12 @@ onUnmounted(() => { ++fileGeneration; ++dsTestGeneration; ++basesGeneration; ++d
 .kb-meta { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 2px; }
 .kb-main { flex: 1; min-width: 0; }
 .block { margin-bottom: 16px; border-radius: 0; }
-.card-head { display: flex; justify-content: space-between; align-items: center; }
+.card-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; overflow-wrap: anywhere; }
+.kb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.kb-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.index-state { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 12px; font-size: 13px; }
+.index-state > span { display: flex; align-items: center; gap: 6px; }
+.index-state b { color: var(--el-text-color-primary); font-variant-numeric: tabular-nums; }
 .muted { color: var(--el-text-color-secondary); font-size: 12px; }
 .hint { margin-top: 4px; line-height: 1.4; }
 .file { margin-bottom: 8px; font-size: 12px; display: block; }

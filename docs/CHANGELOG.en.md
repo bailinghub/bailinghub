@@ -12,7 +12,7 @@ For the current integration contract, use:
 
 ## Recording Rules
 
-Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.12.3.en.md).
+Lead each release with a familiar business-assistant or enterprise-service scenario: the previous problem, changed behavior, affected users and developers, upgrade steps, observable checks and limits. Keep English and Chinese facts aligned and distinguish additions, fixes and existing features. See [the release scenario notes](RELEASE_NOTES_v0.13.0.en.md).
 
 Each public version should describe:
 
@@ -21,6 +21,14 @@ Each public version should describe:
 - database schema changes;
 - validation commands;
 - related docs.
+
+## v0.13.0 - Knowledge retrieval, answer sources and recent conversations
+
+“How do I export a report?” can have different answers on desktop and mobile. A route can now narrow the search to the right guide, ask for clarification and show which sources the answer cites. Compare retrieval and answer policies in the console before enabling them.
+
+Recent conversations show the latest user message, or the latest successful delivery for notification-only threads. Approval lists and details now handle JSON objects decoded by MySQL drivers.
+
+Existing routes keep vector retrieval with reranking off. Upgrades from v0.12.3 require no new SQL migration, document re-embedding or SDK update. [Release notes](RELEASE_NOTES_v0.13.0.en.md) · [Upgrade and SDK downloads](UPGRADE_v0.13.0.en.md)
 
 ## v0.12.3 - Security update for chat attachments
 

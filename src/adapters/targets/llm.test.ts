@@ -747,3 +747,103 @@ test('billed adapter rejects unsupported media and missing worker binding withou
   });
   assert.equal(dispatched, 0);
 });
+
+test('strict withholds drafts; only a successfully executed business result can provide a receipt', async () => {
+  for (const ok of [false, true]) {
+    const ctx = baseCtx();
+    ctx.answerEvidence = { policy: 'strict', state: 'empty', passages: [] };
+    const emitted: unknown[] = [], checked: unknown[] = [];
+    ctx.stream = event => emitted.push(event);
+    ctx.audit = (event, detail) => { if (event === 'kb_answer') checked.push(detail); };
+    ctx.tools = {
+      llmTools: [toolDef('status')], maxCalls: 1, progressive: false, retrievalMode: false, catalog: [],
+      async lookup() { return []; },
+      async invoke() {
+        return { ok, status: ok ? 200 : 409, governance_state: ok ? 'executed' : 'business_rejected', text: '最新状态为已发货' };
+      },
+      executionUncertainty: () => null,
+    };
+    const calls: Record<string, unknown>[] = [];
+    const result = await withFetchImplementation(async (_input, init) => {
+      calls.push(JSON.parse(String(init?.body)));
+      const message = calls.length === 1 ? {
+        tool_calls: [{ type: 'function', id: 'one', function: { name: 'status', arguments: '{}' } }],
+      } : {
+        content: JSON.stringify({ items: [
+          { source: 'T1', text: '已经发货', quote: '最新状态为已发货' },
+          { source: 4, text: '伪造资料', quote: '实际不存在' },
+        ], gap: 'none' }),
+      };
+      return new Response(JSON.stringify({ choices: [{ message }], usage: { total_tokens: 7 } }));
+    }, () => llmAdapter.run(ctx));
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(c => c.stream === false));
+    assert.match(JSON.stringify(calls[0]), /严格依据/);
+    assert.equal(JSON.stringify(calls[1]).includes('【业务回执 T1】'), ok);
+    assert.deepEqual(emitted, []);
+    assert.equal(result.ok, true);
+    assert.equal(result.usage?.tokens, 14);
+    assert.equal(String(result.output.text).includes('已经发货'), ok);
+    assert.doesNotMatch(JSON.stringify(result.output), /伪造资料|最新状态|quote/);
+    assert.equal(checked.length, 1);
+    assert.doesNotMatch(JSON.stringify(checked), /伪造资料|最新状态|已经发货/);
+  }
+});
+
+test('preferred keeps streaming and does not buy a separate judgment call', async () => {
+  const ctx = baseCtx();
+  ctx.answerEvidence = { policy: 'preferred', state: 'partial', passages: ['到订单页查询'] };
+  const deltas: unknown[] = [];
+  let count = 0;
+  ctx.stream = event => { if (event.type === 'delta') deltas.push(event); };
+  const result = await withFetchImplementation(async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    count++;
+    assert.equal(body.stream, true);
+    assert.match(body.messages[0].content, /优先依据/);
+    assert.match(body.messages[0].content, /只取得部分资料/);
+    return sseResponse([{ choices: [{ delta: { content: '打开订单页 [1]。无法查询实时状态。' }, finish_reason: 'stop' }] }]);
+  }, () => llmAdapter.run(ctx));
+  assert.equal(count, 1);
+  assert.equal(result.ok, true);
+  assert.ok(deltas.length);
+  assert.match(String(result.output.text), /订单页/);
+});
+
+test('a pure text turn needing scope clarification asks once locally without a draft, upstream use or examples', async () => {
+  for (const policy of ['preferred', 'strict'] as const) {
+    const ctx = baseCtx();
+    ctx.userQuery = policy === 'preferred' ? '我只知道先别用甲系统' : 'Not ERP or CRM';
+    ctx.answerEvidence = { policy, state: 'clarify', passages: [] };
+    const audit: Record<string,unknown>[] = [], emitted: unknown[] = [];
+    ctx.audit = (event, detail) => { if (event === 'kb_answer') audit.push(detail); };
+    ctx.stream = event => emitted.push(event);
+    let called = false;
+    const res = await withFetchImplementation(async () => { called = true; throw new Error('unexpected request'); }, () => llmAdapter.run(ctx));
+    assert.equal(called, false);
+    assert.equal(res.ok, true);
+    assert.equal(res.output.model, undefined);
+    assert.equal(res.usage?.tokens, undefined);
+    assert.match(String(res.output.text), policy === 'preferred' ? /^请补充/ : /^Which product/);
+    assert.doesNotMatch(String(res.output.text), /CRM|ERP|例如|甲系统|\[1\]/);
+    assert.deepEqual(emitted, []);
+    assert.equal(audit[0]?.local_clarification, true);
+    assert.equal(audit[0]?.gap, 'clarify');
+  }
+});
+
+test('a scope decision cannot suppress an independent business tool turn or bypass billing checks', async () => {
+  const ctx = baseCtx();
+  ctx.answerEvidence = { policy: 'preferred', state: 'clarify', passages: [] };
+  ctx.metadata.chat_billing = {};
+  assert.equal((await llmAdapter.run(ctx)).error, 'USAGE_ACCOUNT_FORBIDDEN');
+  delete ctx.metadata.chat_billing;
+  ctx.tools = {
+    llmTools: [toolDef('lookup')], maxCalls: 1, progressive: false, retrievalMode: false, catalog: [],
+    async lookup() { return []; },
+    async invoke() { return { ok: true, status: 200, governance_state: 'executed', text: '已发货' }; },
+    executionUncertainty: () => null,
+  };
+  const res = await withMockFetch([{ choices: [{ message: { role: 'assistant', content: '请提供订单号。' } }] }], () => llmAdapter.run(ctx));
+  assert.equal(res.output.text, '请提供订单号。');
+});

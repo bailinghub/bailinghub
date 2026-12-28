@@ -41,6 +41,11 @@ test('admin conversation feed pages incoming and delivery-only threads without d
           thread_id, run_id, event_hash: 'b'.repeat(64), created_at: at,
         }]);
       };
+      const feed = new AgentConversationAuditRepository(() => pool);
+      assert.equal((await feed.listFeedForAdmin('client')).items[0].title, null);
+      await event('assistant_message', 'initial update');
+      await event('assistant_message', 'latest assistant-only update');
+      assert.equal((await feed.listFeedForAdmin('client')).items[0].title, 'latest assistant-only update');
       await event('user_message', '归档'.repeat(60));
       for (const id of [11, 12, 13, 15, 16]) await seedThread(id);
       await seedThread(14, at, 'wecom:store-service:synthetic-recipient');
@@ -59,7 +64,6 @@ test('admin conversation feed pages incoming and delivery-only threads without d
       await message(16, 'business-system', 'business app request');
       await message(17, 'chat:shop', 'web question – no reply');
 
-      const feed = new AgentConversationAuditRepository(() => pool);
       const all = await feed.listFeedForAdmin('all');
       assert.deepEqual(all.items.map((item: any) => item.thread_id ?? item.conversation_id), [17, archive, 16, 15, 14, 13, 12]);
       assert.equal(all.items[0].source_label, 'Storefront');
@@ -126,6 +130,37 @@ test('admin conversation feed pages incoming and delivery-only threads without d
         assert.equal(detail?.thread.delivery_only, expected);
         assert.equal(detail?.messages[0].is_channel_delivery, expected);
       }
+
+      // Equal timestamps: message IDs and archive sequences determine the preview.
+      // A reply, even a later proactive notification, cannot displace a user question.
+      await message(17, 'hub', 'earlier answer', null, 'out');
+      await message(17, 'chat:shop', 'latest web question');
+      await message(17, 'hub', 'latest answer', null, 'out');
+      await message(17, 'delivery', 'later notification', null, 'out');
+      await message(15, 'business-system', 'follow-up on another channel');
+      await message(14, 'delivery', 'newest delivery', null, 'out');
+      await sendJob(14, 'send', true, 'error');
+      await message(14, 'hub', 'orphan reply', null, 'out');
+      await sendJob(24, 'send', true, 'done');
+      await message(12, 'agent:store-assistant', 'latest independent question', randomUUID());
+      const linked = randomUUID();
+      await message(12, 'agent:store-assistant', 'newer but archived', linked);
+      await event('run_link', null, 12, linked);
+      const latest = '测'.repeat(95) + '🚀';
+      await event('user_message', latest + 'outside the preview');
+      await event('assistant_message', 'later assistant response');
+      const updated = await feed.listFeedForAdmin('all');
+      const titles = new Map(updated.items.map((item: any) => [item.thread_id ?? item.conversation_id, item.title]));
+      assert.equal(titles.get(17), 'latest web question');
+      assert.equal(titles.get(14), 'newest delivery');
+      assert.equal(titles.get(24), 'business push');
+      assert.equal(titles.get(12), 'latest independent question');
+      assert.equal(titles.get(archive), latest);
+      assert.equal(titles.has(11), false);
+      const wecom = await feed.listFeedForAdmin('wecom');
+      assert.deepEqual(wecom.items.map((item: any) => [item.thread_id, item.source_label, item.title]),
+        [[15, 'wecom:service', 'follow-up on another channel']]);
+      assert.equal((await feed.listForAdmin()).items[0].first_user_preview, '归档'.repeat(48));
     } finally {
       await pool.end();
       await admin.query(`DROP DATABASE IF EXISTS ${database}`);

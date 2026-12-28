@@ -3,7 +3,7 @@
     <template #header>
       <div style="display: flex; justify-content: space-between; align-items: center">
         <span><b>任务</b> <HelpTip title="任务页是什么">
-            <p>「<b>会话</b>」按最近活动汇总客户端、网页助手和其他渠道已记录的对话。可从消息查看执行轨迹，也可单独查原授权记录。</p>
+            <p>「<b>会话</b>」按最近活动排序。列表优先显示用户最后一条消息。用户没有发言时，显示最近送达的通知或最后一条助手消息。可从消息查看执行轨迹，也可单独查原授权记录。</p>
             <p>「<b>调度流</b>」按时间倒序审计<b>每一次派发</b>，点行看任务全详情（输入 / 组装上下文 / 工具 / 回复）。</p>
             <p>「<b>追溯</b>」按 job_id、request_id、client_id、thread_id 或 principal_id 查单次任务完整生命周期，用于接入排障和审批/送达/工具调用对账。</p>
           </HelpTip></span>
@@ -302,10 +302,15 @@
 
           <div class="detailContextGrid">
             <div>
-              <div class="detailSubhead">知识检索 <span class="muted">{{ kbRefs.length }} 条命中</span></div>
+              <div class="detailSubhead">知识检索 <span class="muted">{{ kbRefs.length }} 条命中 · {{ kbMarkers.cited.length }} 条有引用标记</span>
+                <HelpTip title="引用标记">按本轮回答中的编号核对当时注入的资料。具体内容是否支持结论仍需阅读原文。不同子问的分数不宜直接比较。</HelpTip>
+              </div>
+              <div v-if="kbMarkers.invalid.length" class="muted">找不到对应资料的编号 {{ kbMarkers.invalid.join('、') }}</div>
               <div v-if="kbRefs.length" class="kb">
                 <div v-for="r in kbRefs" :key="r.seq" class="kbitem">
-                  <div><b>[{{ r.seq }}] {{ r.title }}</b> <span class="muted">相关度 {{ Number(r.score || 0).toFixed(3) }}</span></div>
+                  <div><b>[{{ r.seq }}] {{ r.source_label ? r.source_label + ' · ' : '' }}{{ r.title }}</b>
+                    <span class="muted"> {{ kbMarkers.cited.includes(r.seq) ? '已标注' : '未标注' }} · 得分 {{ Number(r.score || 0).toFixed(3) }}</span></div>
+                  <div class="muted" v-if="r.kb_id">{{ r.kb_id }} · 文档 {{ r.doc_id }}{{ r.chunk_seq != null ? ' · 片段 ' + (r.chunk_seq + 1) : '' }}{{ r.part ? ' · 子问 ' + r.part : '' }}{{ r.revision ? ' · 修订 ' + r.revision.slice(0, 12) : '' }}</div>
                   <div class="muted snip">{{ r.snippet }}</div>
                 </div>
               </div>
@@ -368,6 +373,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ChatLineRound, List, Search } from '@element-plus/icons-vue';
+import { knowledgeCitations } from '../../../src/core/runtime/knowledge-citations';
 import { api, ApiError } from '../request';
 import { fmtTime } from '../util';
 import { useMe } from '../store';
@@ -533,6 +539,11 @@ const toolInjectSummary = computed(() => {
   return '本路由未挂工具（纯对话）';
 });
 const kbRefs = computed<any[]>(() => (Array.isArray(detail.value?.dispatch?.kb_refs) ? detail.value.dispatch.kb_refs : []));
+const kbMarkers = computed(() => {
+  const d = detail.value;
+  const reply = d?.result?.text || (d?.result?.report ? JSON.stringify(d.result.report) : d?.raw_result);
+  return knowledgeCitations(kbRefs.value.length && d?.status === 'done' && typeof reply === 'string' ? reply : '', kbRefs.value);
+});
 const assembledLen = computed(() => String(detail.value?.input || detail.value?.input_preview || '').length);
 const toolsSummary = computed(() => fmtTools(detail.value?.dispatch?.tools));
 const canRerun = computed(() => s.can('runs:write') && canOfferRerun(detail.value?.console_execution));

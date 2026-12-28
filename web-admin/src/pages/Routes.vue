@@ -59,6 +59,7 @@
         <template #default="{ row }">
           <div class="route-actions">
           <el-button link type="primary" @click="router.push({ path: '/agent-clients', query: { workspace: row.route_key } })">本地智能体配置</el-button>
+          <el-button v-if="canPreview(row)" link type="primary" :disabled="Boolean(listError)" @click="previewKey = row.route_key">路由试查</el-button>
           <el-button link type="primary" @click="openCode(row)">调用代码</el-button>
           <el-button v-if="s.can('routes:write')" link type="primary" :disabled="Boolean(listError)" @click="openEdit(row)">编辑</el-button>
           <el-popconfirm v-if="s.can('routes:write')" title="删除该路由？业务侧再调用会报未知 route。" width="240" @confirm="del(row.route_key)">
@@ -69,6 +70,8 @@
       </el-table-column>
     </el-table>
   </el-card>
+
+  <KnowledgeRouteComparison v-if="previewKey" :initial-route-key="previewKey" :bases="kbOptions" @close="previewKey = ''" />
 
   <!-- 新建/编辑路由 -->
   <el-drawer v-model="open" :title="editing ? '编辑路由' : '新建路由'" size="640px" :before-close="formGuard.beforeClose">
@@ -474,18 +477,66 @@
         <el-tab-pane label="知识" name="knowledge">
       <el-form-item>
         <template #label>知识注入 <HelpTip title="知识注入（可选，可绑多个库）">
-          <p>选一个或多个知识库：每次派发前按本次输入跨所选库检索，取最相关的 top_k 条注入【知识参考】供 AI 引用作答。</p>
-          <p><b>多库检索</b>：各库分别检索后按相关度合并排序、全局取 top_k；某个库故障会跳过不影响其它库。</p>
-          <p>⚠️ 跨库分数可比的前提是<b>同一 embedding 模型</b>（如都用 text-embedding-v4）。混不同模型时合并为近似排序，建议只把同模型、主题相关的库放一起。</p>
-          <p>知识库故障不影响任务执行（只丢增强，不丢任务）。不选 = 不注入。</p>
+          <p>每次派发前，中枢会从所选知识库中查找与问题相关的片段供 AI 引用。留空时不注入。</p>
+          <p>一次检索涉及多个库时会合并结果。向量模型不同时，相似度不宜直接比较。建议选择主题相关、向量模型一致的知识库。</p>
         </HelpTip></template>
-        <el-select v-model="kn.kb_ids" multiple filterable clearable style="width: 100%" placeholder="不注入（可多选）">
+        <el-select v-model="kn.kb_ids" multiple filterable clearable style="width: 100%" placeholder="不注入（可多选）" aria-label="知识注入">
           <el-option v-for="k in kbOptions" :key="k.kb_id" :value="k.kb_id" :label="k.kb_id + (k.name ? '（' + k.name + '）' : '')" />
         </el-select>
+        <div v-if="canPreviewSaved" class="saved-preview">
+          <el-button link type="primary" @click="previewKey = form.route_key">路由试查</el-button>
+          <span class="muted">使用已保存的配置</span>
+        </div>
       </el-form-item>
-      <el-form-item v-if="kn.kb_ids.length" label="检索条数">
-        <el-input-number v-model="kn.top_k" :min="1" :max="20" />
-      </el-form-item>
+      <KnowledgeScopeFields v-if="kn.kb_ids.length || kn.scopes === null || kn.scopes.length"
+        v-model="kn.scopes" :selected="kn.kb_ids" :bases="kbOptions" />
+      <div v-if="kn.kb_ids.length" class="retrieval-grid">
+        <el-form-item>
+          <template #label>知识回答策略 <HelpTip title="资料能支持哪些结论">
+            <p><b>辅助参考</b> 沿用原有方式，允许综合模型知识和检索资料。</p>
+            <p><b>优先依据</b> 按问题逐项回答，业务规则以适用资料为准，实时事实需要本轮业务回执。缺少依据时说明限制，通用建议单独标明。</p>
+            <p><b>严格依据</b> 托管 llm 在显示前核对每项结论的资料编号和原文摘录，或核对本轮成功业务回执。未通过的内容不展示。需要等待完整回答，不展示富文本卡片。摘录匹配无法证明语义一定正确。</p>
+            <p>外部 Agent 自行生成回答时只收到策略指引，中枢无法核对其最终输出。对比效果请先保存，再打开路由试查。</p>
+          </HelpTip></template>
+          <el-radio-group v-model="kn.answer_policy" aria-label="知识回答策略">
+            <el-radio-button v-for="(name, value) in answerPolicies" :key="value" :value="value"
+              :disabled="value === 'strict' && form.target !== 'llm'">{{ name }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item>
+          <template #label>网页引用展示 <HelpTip title="网页助手引用">
+            <p>自动展示本轮资料编号和来源。关闭时网页助手等完整回答返回后隐藏编号及来源，后台仍保留引用记录。其他渠道和历史消息沿用各自的展示方式。</p>
+          </HelpTip></template>
+          <el-radio-group v-model="kn.show_citations" aria-label="网页引用展示">
+            <el-radio-button :value="true">自动展示</el-radio-button>
+            <el-radio-button :value="false">关闭</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item>
+          <template #label>检索方式 <HelpTip title="向量与混合检索">
+            <p><b>向量检索</b>按语义相似度查找。原有路由默认沿用此方式。</p>
+            <p><b>混合检索</b>在向量结果之外加入关键词命中，按两路名次合并。适合查询型号、字段名和错误码。</p>
+            <p>可先在「知识库」的「检索对比」中试用，不影响已保存的路由。</p>
+          </HelpTip></template>
+          <el-radio-group v-model="kn.retrieval" aria-label="检索方式">
+            <el-radio-button value="vector">向量检索</el-radio-button>
+            <el-radio-button value="hybrid">混合检索</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <KnowledgeRerankFields v-model="kn.rerank" :credentials="rankers" @refresh="loadDependencies" />
+        <el-form-item>
+          <template #label>检索条数 <HelpTip title="检索条数">
+            <p>片段注入时控制最终返回的片段数，最多 20 段。整篇注入时至少取前 8 个候选片段再按文档去重。</p>
+          </HelpTip></template>
+          <el-input-number v-model="kn.top_k" :min="1" :max="20" :precision="0" aria-label="检索条数" />
+        </el-form-item>
+        <el-form-item>
+          <template #label>向量最低相关度 <HelpTip title="向量最低相关度">
+            <p>取值 0 到 1，只过滤向量结果。混合检索中，向量得分低于此值的片段仍可能通过关键词命中。</p>
+          </HelpTip></template>
+          <el-input-number v-model="kn.min_score" :min="0" :max="1" :step="0.05" :precision="2" aria-label="向量最低相关度" />
+        </el-form-item>
+      </div>
       <el-form-item v-if="kn.kb_ids.length">
         <template #label>注入方式 <HelpTip title="片段 vs 整篇">
           <p><b>片段注入</b>（默认）：只把命中的几个文本块给 AI——省 token，适合 FAQ、长手册这类"一问一两个知识点"的库。</p>
@@ -497,16 +548,12 @@
           <el-radio value="doc">整篇</el-radio>
         </el-radio-group>
       </el-form-item>
-      <el-form-item v-if="kn.kb_ids.length">
-        <template #label>最低相关度 <HelpTip title="最低相关度"><p>取值范围为 0 到 1。低于此分数的命中会被过滤。</p></HelpTip></template>
-        <el-input-number v-model="kn.min_score" :min="0" :max="1" :step="0.05" :precision="2" />
-      </el-form-item>
       <el-form-item v-if="kn.kb_ids.length && kn.inject === 'doc'" label="整篇篇数上限">
         <el-input-number v-model="kn.max_docs" :min="1" :max="20" />
       </el-form-item>
       <el-form-item v-if="kn.kb_ids.length">
         <template #label>页面感知检索 <HelpTip title="页面感知检索（按访客当前页面偏置）">
-          <p>开启后：网页聊天访客在某页面提问时，中枢把该页面主题（来自「聊天入口 → 页面登记」解析出的页面名+说明）前置进知识检索，<b>优先召回与当前页相关的文档</b>，全局文档仍兜底（min_score 把关）。</p>
+          <p>开启后，未指定知识范围的网页提问会带上当前页登记的名称和说明，帮助查找相关文档。明确命中知识范围时按问题本身检索。</p>
           <p>仅对<b>命中页面登记</b>的网页聊天生效；API 或渠道入站等无页面上下文的触发自动不受影响。</p>
         </HelpTip></template>
         <el-switch v-model="kn.page_boost" />
@@ -856,6 +903,11 @@ import { copyText } from '../util';
 import HelpTip from '../components/HelpTip.vue';
 import { useMe } from '../store';
 import { LLM_PROVIDERS, detectProvider } from '../llm-catalog';
+import KnowledgeRerankFields from '../components/KnowledgeRerankFields.vue';
+import KnowledgeScopeFields from '../components/KnowledgeScopeFields.vue';
+import KnowledgeRouteComparison from '../components/KnowledgeRouteComparison.vue';
+import { answerPolicies, readAnswerPolicy, readScopes, savedKnowledgeRoute, serializeScopes, type AnswerPolicy } from '../knowledge-scopes';
+import { checkRetrievalLimits, enabledRankers, readRerank, serializeRerank, type ModelChoice, type RetrievalMode } from '../knowledge-retrieval';
 import { schemaDescription, schemaRequired, schemaTitle, useConfigSchema } from '../schema';
 import { kernelOrigin } from '../runtime-path';
 import { EXACT_OPERATION_ID_RE, includesAllCurrentOperationIds, mergeExactOperationIds } from '../agent-direct-selection';
@@ -888,6 +940,14 @@ const form = reactive({
   session_policy: 'new', session_key_field: '', session_fixed_id: '',
   target_config: '', description: '', enabled: true,
 });
+const previewKey = ref('');
+function canPreview(row: unknown): boolean {
+  if (!s.can('routes:read') || !s.can('kb:read') || !s.hasModule('kb')) return false;
+  const item = savedKnowledgeRoute(row);
+  return !!item && (!item.rerank || (s.can('kb:write') && s.can('credentials:read')));
+}
+const canPreviewSaved = computed(() => editing.value && !listError.value
+  && canPreview(list.value.find(row => row.route_key === form.route_key)));
 
 function routeFieldTitle(field: string, fallback: string): string {
   return schemaTitle(routeSchema.schema.value, field, fallback);
@@ -920,7 +980,13 @@ const voice = reactive({ on: false, credential: '', model: '', protocol: 'transc
 let voiceRest: Record<string, unknown> = {};
 const fileInput = reactive({ on: false, credential: '', model: '', mode: 'extract', max_bytes_mb: 20, max_chars: 24000 });
 let fileRest: Record<string, unknown> = {};
-const kn = reactive({ kb_ids: [] as string[], top_k: 5, inject: 'chunk', min_score: 0.35, max_docs: 4, page_boost: false });
+const newKnowledge = () => ({
+  kb_ids: [] as string[], top_k: 5, inject: 'chunk', min_score: 0.35, max_docs: 4, page_boost: false,
+  retrieval: 'vector' as RetrievalMode, rerank: readRerank(), scopes: readScopes(),
+  answer_policy: 'reference' as AnswerPolicy, show_citations: true,
+});
+const kn = reactive(newKnowledge());
+let explicitRetrieval = false;
 const dv = reactive({ type: '', url: '', channel: '', to_field: '', to: '' });
 const rt = reactive({ max: 0, backoff_ms: 5000 });
 interface ToolSourceForm {
@@ -993,7 +1059,9 @@ function stringArray(value: unknown): string[] {
 }
 
 // ---- 关联注册表的下拉数据（无权限时静默退化为手输——下拉都带 allow-create） ----
-const credOptions = ref<Array<{ name: string; default_model?: string; base_url?: string; enabled: boolean }>>([]);
+const allCredentials = ref<ModelChoice[]>([]);
+const credOptions = computed(() => allCredentials.value.filter(c => c.kind !== 'embedding' && c.kind !== 'rerank'));
+const rankers = computed(() => enabledRankers(allCredentials.value));
 const kbOptions = ref<Array<{ kb_id: string; name?: string }>>([]);
 const providerOptions = ref<Array<{ name: string; description?: string; enabled: boolean }>>([]);
 const notifyTargetsRaw = ref<Array<{ name: string; description?: string }>>([]);
@@ -1232,7 +1300,11 @@ function sessionLabel(row: any): string {
 function knowledgeLabel(row: any): string {
   const ids = row.knowledge?.kb_ids || (row.knowledge?.kb_id ? [row.knowledge.kb_id] : []);
   if (!ids.length) return '';
-  return ids.length === 1 ? `知识:${ids[0]}` : `知识:${ids.length}库`;
+  const label = ids.length === 1 ? `知识 ${ids[0]}` : `知识 ${ids.length} 库`;
+  const count = readRerank(row.knowledge.rerank).candidates;
+  const scopeCount = Array.isArray(row.knowledge.scopes) ? row.knowledge.scopes.length : 0;
+  return label + (scopeCount ? ' · ' + scopeCount + ' 组' : '') + (row.knowledge.retrieval === 'hybrid' ? ' · 混合' : '') + (count ? ' · 重排前 ' + count + ' 段' : '')
+    + ' · ' + answerPolicies[readAnswerPolicy(row.knowledge.answer_policy)];
 }
 function deliveryLabel(row: any): string {
   if (!row.delivery?.type) return '';
@@ -1284,7 +1356,8 @@ function resetSubForms(): void {
   Object.assign(vis, { on: false, credential: '', model: '', mode: 'tool', max_calls: 6 }); visRest = {};
   Object.assign(voice, { on: false, credential: '', model: '', protocol: 'transcriptions', mode: 'transcribe', max_bytes_mb: 12 }); voiceRest = {};
   Object.assign(fileInput, { on: false, credential: '', model: '', mode: 'extract', max_bytes_mb: 20, max_chars: 24000 }); fileRest = {};
-  Object.assign(kn, { kb_ids: [] as string[], top_k: 5, inject: 'chunk', min_score: 0.35, max_docs: 4, page_boost: false });
+  Object.assign(kn, newKnowledge());
+  explicitRetrieval = false;
   Object.assign(dv, { type: '', url: '', channel: '', to_field: '', to: '' });
   Object.assign(rt, { max: 0, backoff_ms: 5000 });
   Object.assign(tl, { sources: [], max_calls: 5, send_channels: [] });
@@ -1366,8 +1439,18 @@ function openEdit(row: any): void {
       fileRest = fr;
     }
   } else form.target_config = j(row.target_config);
-  const [k, kr] = splitKnown(row.knowledge, ['kb_id', 'kb_ids', 'top_k', 'inject', 'min_score', 'max_docs', 'page_boost']);
-  Object.assign(kn, { kb_ids: Array.isArray(k['kb_ids']) ? (k['kb_ids'] as string[]).slice() : (k['kb_id'] ? [String(k['kb_id'])] : []), top_k: Number(k['top_k'] ?? 5), inject: k['inject'] === 'doc' ? 'doc' : 'chunk', min_score: Number(k['min_score'] ?? 0.35), max_docs: Number(k['max_docs'] ?? 4), page_boost: k['page_boost'] === true }); knRest = kr;
+  const [k, kr] = splitKnown(row.knowledge, ['kb_id', 'kb_ids', 'top_k', 'inject', 'min_score', 'max_docs', 'page_boost', 'retrieval', 'rerank', 'scopes', 'answer_policy', 'show_citations']);
+  Object.assign(kn, {
+    scopes: readScopes(k.scopes),
+    answer_policy: readAnswerPolicy(k.answer_policy), show_citations: k.show_citations !== false,
+    kb_ids: Array.isArray(k.kb_ids) ? k.kb_ids.slice() : (k.kb_id ? [String(k.kb_id)] : []),
+    top_k: Number(k.top_k ?? 5), inject: k.inject === 'doc' ? 'doc' : 'chunk', min_score: Number(k.min_score ?? 0.35),
+    max_docs: Number(k.max_docs ?? 4), page_boost: k.page_boost === true,
+    retrieval: k.retrieval === 'hybrid' ? 'hybrid' : 'vector',
+    rerank: readRerank(k.retrieval === undefined || k.retrieval === 'vector' || k.retrieval === 'hybrid' ? k.rerank : undefined),
+  });
+  explicitRetrieval = k.retrieval !== undefined;
+  knRest = kr;
   const [d, dr] = splitKnown(row.delivery, ['type', 'url', 'channel', 'to_field', 'to']);
   Object.assign(dv, { type: String(d['type'] ?? ''), url: String(d['url'] ?? ''), channel: String(d['channel'] ?? ''), to_field: String(d['to_field'] ?? ''), to: String(d['to'] ?? '') }); dvRest = dr;
   const [t, tr] = splitKnown(row.retry, ['max', 'backoff_ms']);
@@ -1476,6 +1559,21 @@ function parseJson(label: string, text: string): Record<string, unknown> | undef
 async function save(): Promise<void> {
   if (!s.can('routes:write') || saving.value) return;
   saveError.value = '';
+  let rerank, scopes;
+  try {
+    // Validate before checking for an empty selection so unbinding a library cannot silently discard its scope.
+    if (kn.kb_ids.length && form.target !== 'llm' && kn.answer_policy === 'strict') throw new Error('严格依据需要中枢托管的 llm 目标。');
+    scopes = serializeScopes(kn.scopes, kn.kb_ids);
+    if (kn.kb_ids.length) {
+      checkRetrievalLimits(kn.top_k, kn.min_score);
+      if (kn.inject === 'doc' && (!Number.isInteger(kn.max_docs) || kn.max_docs < 1 || kn.max_docs > 20)) throw new Error('整篇篇数上限请填写 1 到 20 的整数。');
+      rerank = serializeRerank(kn.rerank, rankers.value);
+    }
+  } catch (e) {
+    routeFormTab.value = 'knowledge';
+    saveError.value = (e as Error).message;
+    return;
+  }
   saving.value = true;
   try {
     // 防御：表单字段一律先 String 兜底再 trim，任何字段为 undefined/null 都不会炸（读到异常路由行也能编辑保存）
@@ -1565,7 +1663,14 @@ async function save(): Promise<void> {
           ...llmRest,
         })
         : parseJson('target_config', form.target_config),
-      knowledge: kn.kb_ids.length ? { kb_ids: kn.kb_ids, top_k: kn.top_k, inject: kn.inject, min_score: kn.min_score, ...(kn.inject === 'doc' ? { max_docs: kn.max_docs } : {}), ...(kn.page_boost ? { page_boost: true } : {}), ...knRest } : undefined,
+      knowledge: kn.kb_ids.length ? {
+        kb_ids: kn.kb_ids, top_k: kn.top_k, inject: kn.inject, min_score: kn.min_score,
+        ...(kn.inject === 'doc' ? { max_docs: kn.max_docs } : {}), ...(kn.page_boost ? { page_boost: true } : {}),
+        ...(kn.answer_policy !== 'reference' ? { answer_policy: kn.answer_policy } : {}),
+        ...(!kn.show_citations ? { show_citations: false } : {}),
+        ...(explicitRetrieval || kn.retrieval === 'hybrid' ? { retrieval: kn.retrieval } : {}),
+        ...(rerank ? { rerank } : {}), ...(scopes ? { scopes } : {}), ...knRest,
+      } : undefined,
       delivery: dv.type
         ? drop({ type: dv.type, ...(dv.type === 'webhook' ? { url: dv.url.trim() } : dv.type === 'channel' ? { channel: dv.channel.trim(), to_field: dv.to_field.trim(), to: dv.to.trim() } : { to_field: dv.to_field.trim(), to: dv.to.trim() }), ...dvRest })
         : undefined,
@@ -1701,7 +1806,7 @@ async function loadDependencies(): Promise<void> {
     }
     // 表单下拉的关联注册表（无权限时静默退化为 allow-create 手输）
     if (s.can('credentials:read')) {
-      try { credOptions.value = await api('/admin/api/credentials'); } catch { dependencyErrors.value.push('模型凭证'); }
+      try { allCredentials.value = await api('/admin/api/credentials'); } catch { dependencyErrors.value.push('模型凭证'); }
     }
     if (s.can('kb:read')) {
       try { kbOptions.value = await api('/admin/api/kb'); } catch { dependencyErrors.value.push('知识库'); }
@@ -1720,6 +1825,10 @@ watch(() => route.query.create, (create) => { if (create === '1') openCreate(); 
 </script>
 
 <style scoped>
+.saved-preview { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.retrieval-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 242px), 1fr)); gap: 0 18px; }
+.retrieval-grid :deep(.el-form-item) { min-width: 0; }
+.retrieval-grid .el-input-number { width: 100%; }
 .head { display: flex; align-items: center; gap: 10px; }
 .route-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; }
 .route-actions :deep(.el-button) { margin-left: 0; }

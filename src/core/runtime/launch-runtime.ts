@@ -4,6 +4,7 @@ import type { UsageSessionContext } from '../../modules/usage/identity';
 import { randomUUID } from 'node:crypto';
 import { assembleDispatchContext, sanitizeUserInput, type DispatchContextResult } from './context-runtime';
 import { type KnowledgeServiceLike } from './knowledge-runtime';
+import { separatesKnowledgeMemory } from '../config/knowledge-scope';
 import { resolveMemoryConfig } from './memory';
 import { type MemoryStoreLike } from './memory-runtime';
 import type { AuditEntry, Job, Route, SessionTarget } from '../contracts/types';
@@ -156,8 +157,10 @@ export async function launchJobRecord(s: LaunchSpec, deps: LaunchRuntimeDeps): P
     target_config: s.route?.target_config ?? {}, is_continue: s.session.isContinue,
     delivery: s.route?.delivery, route_key: s.routeKey ?? undefined, route_name: s.route?.name, retry: s.route?.retry, tools: s.route?.tools,
     ...(s.chatBilling ? { chat_billing_bound: true } : {}),
-    ...(memCfg.summary_enabled ? { memory: memCfg as unknown as Record<string, unknown> } : {}),
+    ...(memCfg.summary_enabled && !separatesKnowledgeMemory(s.route?.knowledge) ? { memory: memCfg as unknown as Record<string, unknown> } : {}),
+    ...(s.route?.knowledge?.show_citations === false ? { kb_hide_citations: true } : {}),
     ...(initial?.kbRefs ? { kb_refs: initial.kbRefs } : {}),
+    ...(initial?.kbScopeKey ? { kb_scope_key: initial.kbScopeKey } : {}),
     ...(initial && initial.userImages.length ? { user_images: initial.userImages } : {}),
     ...(initial && initial.userAudio.length ? { user_audio: initial.userAudio } : {}),
     ...(initial && initial.userFiles.length ? { user_files: initial.userFiles } : {}),

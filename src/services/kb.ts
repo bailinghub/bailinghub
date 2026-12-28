@@ -1,11 +1,15 @@
-// 知识库（图书馆）：文档→切块→embedding→暴力余弦检索。
+// 知识库：复用切块与向量。路由可选关键词融合、模型重排，独立检索 API 沿用向量。
 // 角色宪法：图书馆只在「资料路径」（派发前检索注入 / 纯检索 API），绝不在「对话路径」上（不持有会话、不直面用户）。
 // 量级账：1 万 chunk × 1024 维 × 4 字节 = 40MB 内存、全扫 <10ms——向量库是十万 chunk 以后的事。
 import { createHash } from 'node:crypto';
 import type { AppConfig } from '../core/config/config';
 import type { ConfigStoreContract } from '../infrastructure/config/configstore';
 import type { KbBase, KbDoc } from '../core/contracts/types';
-import type { KbHit } from '../core/runtime/knowledge-runtime';
+import type { KbHit, KnowledgeSearchOptions } from '../core/runtime/knowledge-runtime';
+import { routeKnowledgeConfig, type KnowledgeRanking, type RouteKnowledgeConfig } from '../core/config/route-config';
+import { knowledgeDocumentRevision, knowledgePolicyKey, type SelectedKnowledge } from '../core/runtime/knowledge-selection';
+import { type IndexRow, type KeywordStatus } from './kb-ranking';
+import { KnowledgeRetrieval, type KnowledgeComparison } from './kb-retrieval';
 import { dt } from '../core/config/config-codec';
 import { dot, embedViaApi } from './embedding';
 import type { KnowledgeRepository } from './kb-repository';
@@ -108,7 +112,13 @@ function stripImagesForEmbedding(text: string): string {
   return text.replace(/!\[([^\]]*)\]\(\s*[^)]*\)/g, (_m, alt: string) => (alt ? `[图：${alt}]` : ''));
 }
 
-interface IndexRow { id: number; doc_id: number; seq: number; content: string; title: string; vec: Float32Array }
+function indexedChunks(content: string): string[] {
+  return chunkText(stripImagesForEmbedding(content).replace(/\n{3,}/g, '\n\n').trim());
+}
+
+function enhanced(options?: KnowledgeSearchOptions): options is KnowledgeSearchOptions {
+  return options?.retrieval === 'hybrid' || !!options?.rerank || options?.policyKey !== undefined;
+}
 
 /** Agent-only snapshots never use the native chat injection cache or expose storage credentials. */
 export interface AgentKnowledgeDocument {
@@ -125,14 +135,23 @@ export interface AgentKnowledgeSearchResult {
   truncated: boolean;
 }
 
-export function agentKnowledgeDocumentRevision(title: string, content: string): string {
-  return createHash('sha256').update(JSON.stringify([title, content]), 'utf8').digest('hex');
-}
+export const agentKnowledgeDocumentRevision = knowledgeDocumentRevision;
 
 export class KbService {
-  private indexCache = new Map<string, { at: number; rows: IndexRow[] }>();
+  private indexCache = new Map<string, { at: number; rows: Promise<IndexRow[]> }>();
+  private readonly retrieval: KnowledgeRetrieval;
 
-  constructor(private readonly store: ConfigStoreContract, private readonly cfg: AppConfig, private readonly repository: KnowledgeRepository) {}
+  constructor(private readonly store: ConfigStoreContract, private readonly cfg: AppConfig, private readonly repository: KnowledgeRepository) {
+    this.retrieval = new KnowledgeRetrieval({
+      store, repository, chunks: indexedChunks, resolve: (name) => this.resolveCred(name),
+      load: (id, fresh) => fresh ? this.readIndex(id) : this.loadIndex(id), invalidate: (id) => this.invalidate(id),
+    });
+  }
+
+  private invalidate(kbId: string): void {
+    this.indexCache.delete(kbId);
+    this.retrieval.keywords.invalidate(kbId);
+  }
 
   /** embedding 凭证解析：bz_credentials（后台可配）优先，回退 config.json llm_credentials。 */
   private async resolveCred(name: string): Promise<{ base_url: string; api_key: string } | null> {
@@ -145,8 +164,10 @@ export class KbService {
   }
 
   // ---- 知识库 ----
-  async listBases(): Promise<Array<KbBase & { doc_count: number; chunk_count: number }>> {
-    return this.repository.listBases();
+  async listBases(): Promise<Array<KbBase & { doc_count: number; chunk_count: number; keyword_index: KeywordStatus }>> {
+    return (await this.repository.listBases()).map((base) => ({
+      ...base, keyword_index: this.retrieval.keywords.status(base, base.chunk_count),
+    }));
   }
 
   async getBase(kbId: string): Promise<KbBase | null> {
@@ -161,11 +182,12 @@ export class KbService {
       throw new Error('知识库的 embedding 凭证 / 模型 / 维度建库后锁定（决定向量坐标系，改它=全库重算），如需更换请重建知识库');
     }
     await this.repository.upsertBase(b, dt());
+    this.invalidate(b.kb_id);
   }
 
   async deleteBase(kbId: string): Promise<void> {
     await this.repository.deleteBase(kbId);
-    this.indexCache.delete(kbId);
+    this.invalidate(kbId);
   }
 
   // ---- 文档 ----
@@ -198,6 +220,7 @@ export class KbService {
       docId = Number(ex.doc_id); created = false;
       if (ex.content_hash === hash && ex.status === 'ready') return { doc_id: docId, created, skipped: true }; // 没变不重嵌；error 态不跳过（重试通道）
       await this.repository.updateDocForEmbedding(docId, title, clean, hash, dt());
+      this.invalidate(kbId);
     } else {
       docId = await this.repository.insertDocBySourceKey(kbId, sourceKey, title, clean, hash, dt());
       created = true;
@@ -240,8 +263,7 @@ export class KbService {
       if (!cred) throw new Error(`embedding 凭证不可用: ${base.credential}`);
       // 先剥图再切块：图片链接（每条约 130 字）不占字数预算，避免图多文档被切成"满是链接、真文本只剩几十字"的碎块（检索不准）。
       // 块内容即落库即检索文本——存的就是干净正文；图片靠整篇注入模式从父文档带回（见 searchDocs）。
-      const cleanText = stripImagesForEmbedding(String(doc.content ?? '')).replace(/\n{3,}/g, '\n\n').trim();
-      const chunks = chunkText(cleanText);
+      const chunks = indexedChunks(String(doc.content ?? ''));
       if (!chunks.length) throw new Error('文档内容为空（或全是图片），切不出有效文本块');
       const vecs = await embedViaApi(cred, base.model, base.dim, chunks.map((c) => c.trim() || ' '));
       await this.repository.replaceChunks(docId, chunks.map((chunk, i) => {
@@ -260,13 +282,13 @@ export class KbService {
       await this.repository.markDocError(docId, String(e).slice(0, 480), dt()).catch(() => { /* 尽力而为 */ });
       throw e;
     } finally {
-      this.indexCache.delete(String(doc.kb_id));
+      this.invalidate(String(doc.kb_id));
     }
   }
 
   async deleteDoc(kbId: string, docId: number): Promise<void> {
     await this.repository.deleteDoc(kbId, docId);
-    this.indexCache.delete(kbId);
+    this.invalidate(kbId);
   }
 
   /** A current, ready document; caller owns route authorization and reference validation. */
@@ -281,9 +303,22 @@ export class KbService {
     return { kb_id: kbId, doc_id: docId, title, content, revision: agentKnowledgeDocumentRevision(title, content) };
   }
 
-  /** Fresh Agent retrieval. Existing search/searchMulti and native injection retain their behavior. */
-  async searchForAgent(kbIds: string[], query: string, topK: number, minScore: number, maxDocs: number): Promise<AgentKnowledgeSearchResult> {
+  /** On-demand reads always bypass the vector snapshot cache, including when ranking is enabled. */
+  async searchForAgent(kbIds: string[], query: string, topK: number, minScore: number, maxDocs: number, options?: KnowledgeSearchOptions): Promise<AgentKnowledgeSearchResult> {
     const candidates: Array<AgentKnowledgeDocument & { summary: string; score: number }> = [];
+    if (enhanced(options)) {
+      const result = await this.retrieval.search(kbIds, query, topK, minScore, options, { fresh: true });
+      const seen = new Set<number>();
+      for (const h of result.hits) {
+        const doc = result.docs.get(h.doc_id);
+        if (!doc || seen.has(h.doc_id)) continue;
+        seen.add(h.doc_id);
+        candidates.push({ kb_id: h.kb_id, doc_id: h.doc_id, title: h.title, content: doc.content, summary: h.content,
+          revision: agentKnowledgeDocumentRevision(h.title, doc.content), score: h.score });
+      }
+      const documents = candidates.slice(0, Math.min(Math.max(maxDocs, 1), 3));
+      return { status: result.status, documents, truncated: result.truncated || candidates.length > documents.length };
+    }
     let succeeded = 0; let failed = 0; let more = false;
     for (const kbId of [...new Set(kbIds)]) {
       try {
@@ -309,7 +344,7 @@ export class KbService {
           if (seen.has(row.doc_id)) continue;
           const doc = await this.getAgentDocumentSnapshot(kbId, row.doc_id);
           if (!doc || doc.title !== String(row.title ?? '')) continue;
-          const chunks = chunkText(stripImagesForEmbedding(doc.content).replace(/\n{3,}/g, '\n\n').trim());
+          const chunks = indexedChunks(doc.content);
           if (chunks[row.seq] !== row.content) continue;
           seen.add(row.doc_id);
           candidates.push({ ...doc, summary: row.content, score: Math.round(score * 1000) / 1000 });
@@ -324,6 +359,12 @@ export class KbService {
   }
 
   // ---- 检索 ----
+  /** Single read-only admin experiment. No route mutation, new index writes or extra query embeddings. */
+  async compare(kbId: string, query: string, topK: number, minScore: number, ranking: KnowledgeRanking): Promise<KnowledgeComparison> {
+    const result = await this.retrieval.search([kbId], query, topK, minScore, ranking, { compare: true, fresh: true });
+    return result.comparison!;
+  }
+
   async search(kbId: string, query: string, topK = 5, minScore = 0.35): Promise<KbHit[]> {
     const base = await this.getBase(kbId);
     if (!base || !base.enabled) throw new Error(`知识库不可用: ${kbId}`);
@@ -354,9 +395,37 @@ export class KbService {
     });
   }
 
-  /** 多库检索：每库各自检索（用各自 embedding 模型）→合并→按分数全局排序→取 topK。
-   * 单库故障不拖垮其它库（降级跳过）。注意：跨库分数可比的前提是同 embedding 模型；混模型时为近似排序。 */
-  async searchMulti(kbIds: string[], query: string, topK = 5, minScore = 0.35): Promise<Array<KbHit & { kb_id: string }>> {
+  /** A comparison or split question can span several model calls. Verify earlier hits again before returning them. */
+  async confirmKnowledge(routeKey: string, cfg: RouteKnowledgeConfig, hits: SelectedKnowledge[]): Promise<void> {
+    for (const kbId of new Set(hits.map(h => h.kb_id))) {
+      if (!cfg.kb_ids.includes(kbId)) throw new Error('knowledge scope changed');
+      const group = hits.filter(h => h.kb_id === kbId);
+      const ids = [...new Set(group.map(h => h.doc_id))];
+      const rows = this.repository.listReadyDocuments ? await this.repository.listReadyDocuments(kbId, ids)
+        : await Promise.all(ids.map(id => this.repository.getDoc(id)));
+      if (!(await this.repository.getBase(kbId))?.enabled) throw new Error('knowledge scope changed');
+      for (const h of group) {
+        const doc = rows.find(row => row?.doc_id === h.doc_id);
+        if (!doc || doc.status !== 'ready' || doc.kb_id !== kbId || doc.title !== h.title ||
+          (h.revision && knowledgeDocumentRevision(doc.title, doc.content) !== h.revision) ||
+          (h.seq !== undefined ? indexedChunks(doc.content)[h.seq] !== h.content : !doc.content.startsWith(h.content.replace(/…（原文过长已截断）$/, '')))) {
+          throw new Error('knowledge document changed');
+        }
+      }
+    }
+    const active = await this.store.routes.get(routeKey);
+    const current = active?.enabled && routeKnowledgeConfig(active.knowledge);
+    if (!current || knowledgePolicyKey(current) !== knowledgePolicyKey(cfg)) throw new Error('knowledge scope changed');
+  }
+
+  /** Bound routes validate live documents before returning evidence, including vector-only routes. */
+  async searchMulti(kbIds: string[], query: string, topK = 5, minScore = 0.35, options?: KnowledgeSearchOptions): Promise<Array<KbHit & { kb_id: string }>> {
+    if (enhanced(options)) {
+      const result = await this.retrieval.search(kbIds, query, topK, minScore, options);
+      return options.routeKey ? result.hits.map(h => ({
+        ...h, revision: knowledgeDocumentRevision(h.title, result.docs.get(h.doc_id)!.content),
+      })) : result.hits;
+    }
     const all: Array<KbHit & { kb_id: string }> = [];
     for (const kbId of kbIds) {
       try {
@@ -369,24 +438,35 @@ export class KbService {
   }
 
   /** 多库整篇注入：多库检索→去重父文档（doc_id 全局唯一）→回带整篇原文。 */
-  async searchDocsMulti(kbIds: string[], query: string, topK = 8, minScore = 0.35, maxDocs = 4, perDocCap = 8000): Promise<Array<{ doc_id: number; title: string; score: number; content: string; kb_id: string }>> {
-    const hits = await this.searchMulti(kbIds, query, topK, minScore);
+  async searchDocsMulti(kbIds: string[], query: string, topK = 8, minScore = 0.35, maxDocs = 4, perDocCap = 8000, options?: KnowledgeSearchOptions): Promise<Array<{ doc_id: number; title: string; score: number; content: string; kb_id: string; revision?: string }>> {
+    const result = enhanced(options) ? await this.retrieval.search(kbIds, query, topK, minScore, options) : undefined;
+    const hits = result?.hits ?? await this.searchMulti(kbIds, query, topK, minScore);
     const best = new Map<number, { score: number; kb_id: string }>();
     for (const h of hits) if (!best.has(h.doc_id)) best.set(h.doc_id, { score: h.score, kb_id: h.kb_id });
     const docIds = [...best.keys()].slice(0, Math.max(maxDocs, 1));
     if (!docIds.length) return [];
-    const rows = await this.repository.listDocsByIds(docIds);
-    const byId = new Map(rows.map((r) => [Number(r.doc_id), r]));
+    const byId = result?.docs ?? new Map((await this.repository.listDocsByIds(docIds)).map((r) => [Number(r.doc_id), r]));
     return docIds.map((id) => {
       const d = byId.get(id); const meta = best.get(id)!;
       const full = String(d?.content ?? '');
-      return { doc_id: id, title: String(d?.title ?? ''), score: meta.score, kb_id: meta.kb_id, content: full.length > perDocCap ? full.slice(0, perDocCap) + '…（原文过长已截断）' : full };
+      return { doc_id: id, title: String(d?.title ?? ''), score: meta.score, kb_id: meta.kb_id,
+        ...(options?.routeKey && d ? { revision: knowledgeDocumentRevision(d.title, full) } : {}), content: full.length > perDocCap ? full.slice(0, perDocCap) + '…（原文过长已截断）' : full };
     });
   }
 
   private async loadIndex(kbId: string): Promise<IndexRow[]> {
     const hit = this.indexCache.get(kbId);
     if (hit && Date.now() - hit.at < INDEX_TTL_MS) return hit.rows;
+    const rows = this.readIndex(kbId);
+    this.indexCache.set(kbId, { at: Date.now(), rows });
+    try { return await rows; }
+    catch (error) {
+      if (this.indexCache.get(kbId)?.rows === rows) this.invalidate(kbId);
+      throw error;
+    }
+  }
+
+  private async readIndex(kbId: string): Promise<IndexRow[]> {
     const rows = await this.repository.listIndexRows(kbId);
     const parsed: IndexRow[] = rows.map((r) => {
       const buf = r.embedding as Buffer;
@@ -395,7 +475,6 @@ export class KbService {
       for (let i = 0; i < vec.length; i++) vec[i] = buf.readFloatLE(i * 4);
       return { id: Number(r.id), doc_id: Number(r.doc_id), seq: Number(r.seq), content: String(r.content), title: String(r.title ?? ''), vec };
     });
-    this.indexCache.set(kbId, { at: Date.now(), rows: parsed });
     return parsed;
   }
 }

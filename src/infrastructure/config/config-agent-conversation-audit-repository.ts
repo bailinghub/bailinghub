@@ -64,6 +64,12 @@ const ADMIN_HEAD_COLUMNS = `a.*, (
   ORDER BY e.sequence LIMIT 1
 ) AS first_user_preview`;
 
+// A single thread can mix archived and independent runs. Apply the same
+// ownership rule to the first inbound channel and the latest inbound preview.
+const INDEPENDENT_INBOUND_SQL = `m.direction='in'
+  AND (m.agent_run_id IS NULL OR NOT EXISTS (SELECT 1 FROM bz_agent_conversation_events e
+    WHERE e.run_id=m.agent_run_id AND e.thread_id=m.thread_id AND e.kind='run_link'))`;
+
 function adminHead(row: Row): Row {
   return { ...head(row), first_user_preview: row.first_user_preview ?? null };
 }
@@ -383,12 +389,11 @@ export class AgentConversationAuditRepository {
       threadWindow = ' AND (t.last_active_at, t.thread_id) < (?, ?)';
       threadArgs.push(cursor.at, cursor.id);
     }
-    // Thread identity is not a substitute for a run link. A thread can contain a
-    // mixture of archived and unarchived runs. Keep it if any incoming message
-    // remains independent; use that message for its title and channel.
+    // Keep source filters stable. Read the latest independent question only for
+    // the selected page. A delivery-only thread can use its latest delivery directly.
     const [rows] = await this.pool.query(`WITH candidates AS (
       (SELECT 'audit' AS kind, 'client' AS source, a.conversation_id, NULL AS thread_id,
-              NULL AS first_message_id, a.updated_at
+              NULL AS source_message_id, a.updated_at
          FROM bz_agent_conversation_audits a WHERE ? IN ('all','client')${archiveWindow}
          ORDER BY a.updated_at DESC, a.conversation_id DESC LIMIT ?)
       UNION ALL
@@ -397,12 +402,10 @@ export class AgentConversationAuditRepository {
                 WHEN first_message.channel LIKE 'chat:%' THEN 'web'
                 WHEN first_message.channel LIKE 'wecom:%' THEN 'wecom'
                 ELSE 'other' END AS source,
-              NULL AS conversation_id, t.thread_id, first_message.id AS first_message_id, t.last_active_at AS updated_at
+              NULL AS conversation_id, t.thread_id, first_message.id AS source_message_id, t.last_active_at AS updated_at
          FROM bz_threads t JOIN bz_messages first_message ON first_message.id=(
            SELECT m.id FROM bz_messages m FORCE INDEX (idx_thread)
-            WHERE m.thread_id=t.thread_id AND m.direction='in'
-              AND (m.agent_run_id IS NULL OR NOT EXISTS (SELECT 1 FROM bz_agent_conversation_events e
-                WHERE e.run_id=m.agent_run_id AND e.thread_id=m.thread_id AND e.kind='run_link'))
+            WHERE m.thread_id=t.thread_id AND ${INDEPENDENT_INBOUND_SQL}
             ORDER BY m.id LIMIT 1)
         WHERE ? <> 'delivery'${threadWindow}
          HAVING ?='all' OR source=?
@@ -411,20 +414,25 @@ export class AgentConversationAuditRepository {
       (SELECT 'thread' AS kind, 'delivery' AS source, NULL AS conversation_id, t.thread_id,
               (SELECT m.id FROM bz_messages m FORCE INDEX (idx_thread)
                 WHERE m.thread_id=t.thread_id AND ${CHANNEL_DELIVERY_MESSAGE_SQL}
-                ORDER BY m.id LIMIT 1) AS first_message_id, t.last_active_at AS updated_at
+                ORDER BY m.id DESC LIMIT 1) AS source_message_id, t.last_active_at AS updated_at
          FROM bz_threads t
         WHERE ? IN ('all','delivery')${threadWindow}
           AND NOT EXISTS (SELECT 1 FROM bz_messages inbound WHERE inbound.thread_id=t.thread_id AND inbound.direction='in')
-       HAVING first_message_id IS NOT NULL
+       HAVING source_message_id IS NOT NULL
         ORDER BY t.last_active_at DESC, t.thread_id DESC LIMIT ?)
     ), page AS (
       SELECT * FROM candidates ORDER BY updated_at DESC, kind ASC, conversation_id DESC, thread_id DESC LIMIT ? OFFSET ?
     )
     SELECT p.kind, p.source, p.conversation_id, p.thread_id, p.updated_at,
-           CASE WHEN p.kind='audit' THEN (
-             SELECT LEFT(e.content,96) FROM bz_agent_conversation_events e
-              WHERE e.conversation_id=p.conversation_id AND e.kind='user_message' ORDER BY e.sequence LIMIT 1
-           ) ELSE LEFT(m.content,96) END AS title,
+           CASE WHEN p.kind='audit' THEN COALESCE(
+             (SELECT LEFT(e.content,96) FROM bz_agent_conversation_events e
+               WHERE e.conversation_id=p.conversation_id AND e.kind='user_message' ORDER BY e.sequence DESC LIMIT 1),
+             (SELECT LEFT(e.content,96) FROM bz_agent_conversation_events e
+               WHERE e.conversation_id=p.conversation_id AND e.kind='assistant_message' ORDER BY e.sequence DESC LIMIT 1)
+           ) WHEN p.source='delivery' THEN LEFT(m.content,96)
+           ELSE (SELECT LEFT(m.content,96) FROM bz_messages m FORCE INDEX (idx_thread)
+                  WHERE m.thread_id=p.thread_id AND ${INDEPENDENT_INBOUND_SQL}
+                  ORDER BY m.id DESC LIMIT 1) END AS title,
            CASE WHEN p.source='delivery' THEN
              CASE WHEN t.scope_key LIKE 'wecom:%:%' THEN SUBSTRING_INDEX(SUBSTRING(t.scope_key,7),':',1)
                   ELSE '' END
@@ -435,7 +443,7 @@ export class AgentConversationAuditRepository {
       FROM page p
       LEFT JOIN bz_agent_conversation_audits a ON a.conversation_id=p.conversation_id
       LEFT JOIN bz_threads t ON t.thread_id=p.thread_id
-      LEFT JOIN bz_messages m ON m.id=p.first_message_id
+      LEFT JOIN bz_messages m ON m.id=p.source_message_id
       LEFT JOIN bz_chat_entries ce ON p.source='web' AND ce.entry_key=SUBSTRING(m.channel,6)
       LEFT JOIN bz_clients c ON p.kind='thread' AND p.source IN ('client','other')
             AND c.app_id=IF(p.source='client', SUBSTRING(m.channel,7), m.channel)

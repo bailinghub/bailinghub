@@ -1,16 +1,112 @@
 // 后台知识库 API：知识库、文档、拉取式数据源、同步和命中测试。
 // 运行时知识注入在 knowledge-runtime；这里仅承接控制台管理面。
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { previewKnowledgeAnswers, type AnswerPreviewDeps } from '../core/runtime/knowledge-preview';
 import { errMsg, readBody, send } from '../app/http';
+import type { Route } from '../core/contracts/types';
+import { planKnowledgeScope, type KnowledgeScopePlan } from '../core/config/knowledge-scope';
+import { knowledgePolicyKey, selectKnowledge, type KnowledgeSelection } from '../core/runtime/knowledge-selection';
+import { routeKnowledgeConfig, validateKnowledgeRanking, type KnowledgeRanking } from '../core/config/route-config';
 import type { RuntimeStateStore } from '../core/state/state-contracts';
 import type { KbService } from '../services/kb';
 import type { KbSyncService } from '../services/kbsync';
 
+const activePreviews = new WeakSet<KbService>();
+
 export interface AdminKbApiDeps {
+  canCompareAnswers?: boolean;
+  answerPreview?: AnswerPreviewDeps;
+  canCompareRerank?: boolean;
+  canCompareRoutes?: boolean;
+  getRoute?: (key: string) => Promise<Route | null>;
   kbService: KbService | null;
   kbSync: KbSyncService | null;
   stateStore: RuntimeStateStore;
   now: () => string;
+}
+
+function previewPanel(selected: KnowledgeSelection, elapsed: number) {
+  const stats = selected.stats;
+  return {
+    hits: selected.hits.map((hit, i) => ({
+      seq: i + 1, doc_id: hit.doc_id, kb_id: hit.kb_id, title: hit.title, score: hit.score,
+      snippet: hit.content.slice(0, 280), source_label: hit.source_label, part: hit.part,
+    })),
+    elapsed_ms: elapsed, reranked: stats?.reranked ?? 0, failed_bases: stats?.failed_bases ?? 0,
+    fallback: stats?.fallback, embedding_tokens: stats?.embedding_tokens, rerank_tokens: stats?.rerank_tokens,
+  };
+}
+
+/** This administrator-only baseline is deliberately broader than an individual query. Never call it from chat. */
+async function compareRoute(deps: AdminKbApiDeps, knowledge: KbService, req: IncomingMessage, res: ServerResponse, answers = false) {
+  const getRoute = deps.getRoute;
+  if (!deps.canCompareRoutes || !getRoute) return send(res, 403, { error: '路由试查需要路由和知识库查看权限' });
+  if (answers && !deps.canCompareAnswers) return send(res, 403, { error: '回答对比需要知识库维护、路由管理和凭证查看权限' });
+  if (answers && (!deps.answerPreview || deps.answerPreview.isPaused())) return send(res, 503, { error: '回答模型暂不可用或中枢已暂停' });
+  const body = await readBody(req);
+  const key = typeof body?.route_key === 'string' ? body.route_key.trim() : '';
+  const query = typeof body?.query === 'string' ? body.query.trim() : '';
+  if (!key || key.length > 191 || !query || query.length > 2000 || Object.keys(body).some(k => k !== 'route_key' && k !== 'query')) {
+    return send(res, 400, { error: '请只提交已保存的路由标识和 1–2000 字的试查问题' });
+  }
+  if (answers && activePreviews.has(knowledge)) return send(res, 429, { error: '已有回答对比正在进行，请稍后再试' });
+  if (answers) activePreviews.add(knowledge);
+  try {
+    const route = await getRoute(key);
+    const cfg = route?.enabled && route.route_key === key && routeKnowledgeConfig(route.knowledge);
+    if (!cfg || validateKnowledgeRanking(route.knowledge as Record<string, unknown>)) {
+      return send(res, 400, { error: '请使用已启用、已绑定知识库且检索配置有效的路由' });
+    }
+    if (cfg.rerank && !deps.canCompareRerank) return send(res, 403, { error: '重排对比需要知识库维护和模型凭证查看权限' });
+    const plan = planKnowledgeScope(cfg, query);
+    if (plan.mode === 'invalid') return send(res, 400, { error: '知识范围配置无效，请先检查路由的知识分组' });
+    if (answers && route.target !== 'llm') return send(res, 400, { error: '回答对比仅支持中枢托管的 llm 路由' });
+    const snapshot = JSON.stringify([route.target, route.target_config, route.permission]);
+    const policy = knowledgePolicyKey(cfg);
+    const stillAllowed = async () => {
+      const current = await getRoute(key);
+      const fresh = current?.enabled && current.route_key === key && routeKnowledgeConfig(current.knowledge);
+      return !!fresh && knowledgePolicyKey(fresh) === policy && (!answers ||
+        (!res.destroyed && !deps.answerPreview?.isPaused() && JSON.stringify([current.target, current.target_config, current.permission]) === snapshot));
+    };
+    const run = async (selectedPlan: KnowledgeScopePlan) => {
+      if (!await stillAllowed()) throw new Error('knowledge scope changed');
+      const start = performance.now();
+      const selected = await selectKnowledge(knowledge, key, cfg, selectedPlan, '', stillAllowed);
+      return { selected, panel: previewPanel(selected, Math.round(performance.now() - start)) };
+    };
+    if (answers && deps.answerPreview) {
+      const scoped = await run(plan);
+      const check = async () => {
+        await knowledge.confirmKnowledge(key, cfg, scoped.selected.hits);
+        if (!await stillAllowed()) throw new Error('knowledge scope changed');
+      };
+      const preview = await previewKnowledgeAnswers(deps.answerPreview, route, cfg, plan, scoped.selected, query, check);
+      await deps.stateStore.appendAudit({
+        ts: deps.now(), job_id: '-', request_id: 'kb-preview', event: 'kb_answer_preview',
+        detail: { route_key: key, mode: plan.mode, candidates: scoped.selected.hits.length,
+          answers: preview.answers.map(a => ({ policy: a.policy, ok: a.ok, elapsed_ms: a.elapsed_ms,
+            local_clarification: a.ok ? a.local_clarification : undefined, tokens: a.ok ? a.tokens : undefined, cost_usd: a.ok ? a.cost_usd : undefined })) },
+      });
+      await check();
+      return send(res, 200, { route_key: key, saved_policy: cfg.answer_policy ?? 'reference', ...plan,
+        scoped: scoped.panel, ...preview });
+    }
+    const baseline = await run(planKnowledgeScope({ kb_ids: cfg.kb_ids }, query));
+    const reused = plan.mode === 'all';
+    const scoped = reused ? baseline : await run(plan);
+    const hits = reused ? baseline.selected.hits : [...baseline.selected.hits, ...scoped.selected.hits];
+    await knowledge.confirmKnowledge(key, cfg, hits);
+    if (!await stillAllowed()) throw new Error('knowledge scope changed');
+    return send(res, 200, {
+      route_key: key, inject: cfg.inject, ...plan, excluded_kb_ids: cfg.kb_ids.filter(id => !plan.kb_ids.includes(id)),
+      baseline: baseline.panel, scoped: scoped.panel, reused,
+    });
+  } catch {
+    return send(res, 409, { error: answers ? '请核对路由、模型凭证与知识资料，服务暂不可用或配置已变化。' : '路由或知识资料已变化，或检索服务不可用，请核对后重新试查' });
+  } finally {
+    if (answers) activePreviews.delete(knowledge);
+  }
 }
 
 export async function handleAdminKbApiFor(
@@ -136,11 +232,36 @@ export async function handleAdminKbApiFor(
     }
   }
 
+  if ((path === '/admin/api/kb/compare-route' || path === '/admin/api/kb/compare-answers') && method === 'POST') {
+    await compareRoute(deps, knowledge, req, res, path === '/admin/api/kb/compare-answers');
+    return true;
+  }
+
   const mHit = path.match(/^\/admin\/api\/kb\/([^/]+)\/hittest$/);
   if (mHit && method === 'POST') {
     const b = (await readBody(req)) as Record<string, unknown>;
+    if (!b || typeof b !== 'object' || Array.isArray(b)) { send(res, 400, { error: '请提交检索参数' }); return true; }
     const query = String(b['query'] ?? '').trim();
     if (!query) { send(res, 400, { error: 'query 必填' }); return true; }
+    if (b.compare === true) {
+      if (b.rerank !== undefined && !deps.canCompareRerank) {
+        send(res, 403, { error: '重排对比需要知识库维护和模型凭证查看权限' }); return true;
+      }
+      const problem = validateKnowledgeRanking(b);
+      if (problem) { send(res, 400, { error: problem }); return true; }
+      const k = b.top_k === undefined ? 5 : b.top_k;
+      const min = b.min_score === undefined ? 0.35 : b.min_score;
+      if (typeof b.query !== 'string' || query.length > 2000 || typeof k !== 'number' || !Number.isInteger(k) || k < 1 || k > 20 ||
+        typeof min !== 'number' || !Number.isFinite(min) || min < 0 || min > 1) {
+        send(res, 400, { error: '请输入 1–2000 字的问题、1–20 条结果和 0–1 的向量阈值' }); return true;
+      }
+      try {
+        const comparison = await knowledge.compare(decodeURIComponent(mHit[1]!), query, k, min,
+          { retrieval: b.retrieval === 'vector' ? 'vector' : 'hybrid', rerank: b.rerank as KnowledgeRanking['rerank'] });
+        send(res, 200, { comparison });
+      } catch { send(res, 400, { error: '知识库未启用或检索服务不可用，请核对配置后再试' }); }
+      return true;
+    }
     try {
       // 命中测试不设 min_score：把低分也亮出来，方便后台判断阈值该设多少
       const hits = await knowledge.search(decodeURIComponent(mHit[1]!), query.slice(0, 2000), Number(b['top_k'] ?? 5) || 5, -1);

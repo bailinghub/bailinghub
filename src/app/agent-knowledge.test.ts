@@ -25,6 +25,7 @@ function fixture(content = '装修页必须绑定页面设置才生效。\n\n完
   const document = { kb_id: 'allowed', doc_id: 9, title: 'DIY 装修', content,
     revision: agentKnowledgeDocumentRevision('DIY 装修', content) };
   let readable = true; let resultStatus: 'ok' | 'partial' | 'unavailable' = 'ok'; let runStatus = 'context_ready';
+  let question = '装修';
   let duringSearch: (() => void) | undefined;
   const knowledge = {
     searchForAgent: async () => { duringSearch?.(); return { status: resultStatus,
@@ -33,7 +34,7 @@ function fixture(content = '装修页必须绑定页面设置才生效。\n\n完
   };
   const store = { routes: { get: async () => route }, clients: { get: async () => client },
     agentAuth: { getBusinessSession: async () => session }, agentClientRuntime: { getRun: async (id: string) => [RUN, RUN2].includes(id)
-      ? { route_key: route.route_key, status: runStatus, completed_at: null } : null } } as unknown as ConfigStoreContract;
+      ? { route_key: route.route_key, status: runStatus, completed_at: null, user_input: question } : null } } as unknown as ConfigStoreContract;
   const state = { appendAudit: async () => { throw new Error('knowledge must not write an audit containing body'); } } as unknown as RuntimeStateStore;
   const deps: AgentClientRuntimeDeps = { toolProxyDeps: { cfg: { server: { token: 'synthetic-agent-knowledge-secret' } } as AppConfig,
     configStore: store, stateStore: state, toolIndex: null, sleep: async () => undefined, now: () => new Date(stamp).toISOString() }, kbService: knowledge as unknown as KbService, stateStore: state };
@@ -41,10 +42,115 @@ function fixture(content = '装修页必须绑定页面设置才生效。\n\n完
   const search = async (run_id?: string) => searchAgentKnowledgeFor(deps, auth(), route.route_key, { query: '装修', ...(run_id ? { run_id } : {}) });
   return { deps, route, client, session, document, auth, search, setReadable: (value: boolean) => { readable = value; },
     setStatus: (value: typeof resultStatus) => { resultStatus = value; }, setRunStatus: (value: string) => { runStatus = value; },
-    advance: (ms: number) => { stamp += ms; }, onSearch: (fn: () => void) => { duringSearch = fn; } };
+    advance: (ms: number) => { stamp += ms; }, onSearch: (fn: () => void) => { duringSearch = fn; },
+    setQuestion: (text: string) => { question = text; } };
 }
 const firstRef = (result: Record<string, unknown>) => (result.hints as Array<{ ref: string }>)[0]!.ref;
 const code = (expected: string) => (error: unknown) => error instanceof AgentToolApiError && error.code === expected;
+
+function scopedFixture() {
+  const f = fixture();
+  f.route.knowledge = {
+    kb_ids: ['internal-a', 'internal-b', 'internal-shared', 'internal-other'],
+    scopes: [
+      { label: '甲系统', aliases: ['ERP'], kb_ids: ['internal-a', 'internal-shared'] },
+      { label: '乙系统', aliases: ['CRM'], kb_ids: ['internal-b', 'internal-shared'] },
+    ],
+  };
+  const calls: Array<[string[], string]> = [];
+  const documents = ['internal-a', 'internal-a', 'internal-b', 'internal-shared', 'internal-other'].map((kb_id, i) => {
+    const title = '指南' + i; const content = i === 3 ? '共享资料正文'.repeat(400) : '正文' + i;
+    return { kb_id, doc_id: i + 1, title, content, summary: title, score: 1 - i / 10,
+      revision: agentKnowledgeDocumentRevision(title, content) };
+  });
+  let failed = ''; let onSnapshot: (() => void) | undefined;
+  f.deps.kbService = {
+    searchForAgent: async (ids: string[], query: string) => {
+      calls.push([ids, query]);
+      if (ids.includes(failed)) throw new Error('unavailable');
+      // Even if a provider returns an out-of-selection result, it must never acquire a signed reference.
+      return { status: 'ok', documents: documents.filter(doc => ids.includes(doc.kb_id) || doc.kb_id === 'internal-other'), truncated: false };
+    },
+    getAgentDocumentSnapshot: async (kb: string, id: number) => {
+      onSnapshot?.();
+      return documents.find(doc => doc.doc_id === id && doc.kb_id === kb) ?? null;
+    },
+  } as unknown as KbService;
+  return { ...f, calls, fail: (kb: string) => { failed = kb; }, onSnapshot: (fn: () => void) => { onSnapshot = fn; },
+    lookup: (query: string, run_id?: string, limit?: number) => searchAgentKnowledgeFor(f.deps, f.auth(), f.route.route_key, { query, run_id, limit }),
+  };
+}
+
+test('independent searches bind shared document labels to the selected source across pages', async () => {
+  const f = scopedFixture();
+  for (const [query, label] of [['ERP 开单', '甲系统'], ['CRM 退款', '乙系统']] as const) {
+    const result = await f.lookup(query);
+    const hints = result.hints as Array<{ title: string; ref: string }>;
+    assert.equal(result.status, 'ok');
+    assert.ok(hints.every(hint => hint.title.startsWith(label + ' · ')));
+    const shared = hints.find(h => h.title.endsWith('指南3'))!;
+    assert.match(shared.ref, /^bkr1\./);
+    const read = (cursor?: string) => readAgentKnowledgeFor(f.deps, f.auth(), f.route.route_key, { ref: shared.ref, max_bytes: 4096, cursor });
+    const first = await read();
+    assert.equal(first.title, shared.title);
+    assert.equal(typeof first.next_cursor, 'string');
+    assert.equal((await read(String(first.next_cursor))).title, shared.title);
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 4096);
+  }
+  assert.deepEqual(f.calls, [[['internal-a', 'internal-shared'], 'ERP 开单'], [['internal-b', 'internal-shared'], 'CRM 退款']]);
+});
+
+test('a bound Agent cannot expand or relabel the original question with replacement keywords', async () => {
+  const f = scopedFixture(); f.setQuestion('请问 ERP 怎么开单？');
+  assert.deepEqual((await f.lookup('CRM 退款', RUN)).hints, []);
+  assert.deepEqual(f.calls, []);
+  const result = await f.lookup('填写步骤', RUN);
+  assert.deepEqual(f.calls[0], [['internal-a', 'internal-shared'], '填写步骤']);
+  const union = await f.lookup('甲系统和乙系统如何互通？', RUN);
+  assert.deepEqual(f.calls[1]?.[0], ['internal-a', 'internal-shared']);
+  assert.doesNotMatch(JSON.stringify(union.hints), /乙系统|指南2|指南4/);
+  f.setQuestion('乙系统如何开单？');
+  await assert.rejects(readAgentKnowledgeFor(f.deps, f.auth(), f.route.route_key, { ref: firstRef(result), run_id: RUN }),
+    code('knowledge_scope_changed'));
+});
+
+test('split questions merge round-robin under one global result limit and tolerate one unavailable source', async () => {
+  const f = scopedFixture();
+  const query = '甲系统如何开单？乙系统如何退款？';
+  const result = await f.lookup(query, undefined, 2);
+  assert.deepEqual(f.calls, [[['internal-a', 'internal-shared'], '甲系统如何开单？'], [['internal-b', 'internal-shared'], '乙系统如何退款？']]);
+  assert.deepEqual((result.hints as Array<{ title: string }>).map(h => h.title), ['甲系统 · 指南0', '乙系统 · 指南2']);
+  assert.equal(result.truncated, true);
+  f.fail('internal-a');
+  const partial = await f.lookup(query);
+  assert.equal(partial.status, 'partial');
+  assert.deepEqual((partial.hints as Array<{ title: string }>).map(h => h.title), ['乙系统 · 指南2', '乙系统 · 指南3']);
+});
+
+test('ambiguous input and broken scope selections never fall back to another source', async () => {
+  const f = scopedFixture(); f.setQuestion('甲系统还是乙系统？');
+  assert.deepEqual((await f.lookup('退款步骤', RUN)).hints, []);
+  assert.deepEqual((await f.lookup('别查甲系统')).hints, []);
+  f.route.knowledge!.scopes = [{ label: '甲系统', kb_ids: [] }];
+  assert.equal((await f.lookup('甲系统如何开单？')).status, 'unavailable');
+  assert.deepEqual(f.calls, []);
+});
+
+test('scope revocation during final hydration is checked before returning hints', async () => {
+  const f = scopedFixture();
+  f.onSnapshot(() => { f.route.knowledge!.scopes = []; });
+  await assert.rejects(f.lookup('甲系统如何开单？'), code('knowledge_scope_changed'));
+});
+
+test('a failed snapshot for one result does not misreport valid remaining hints as unavailable', async () => {
+  const f = scopedFixture();
+  let first = true;
+  f.onSnapshot(() => { if (first) { first = false; throw new Error('synthetic snapshot error'); } });
+  const result = await f.lookup('甲系统如何开单？');
+  assert.equal(result.status, 'partial');
+  assert.equal(result.truncated, true);
+  assert.equal((result.hints as unknown[]).length, 2);
+});
 
 test('knowledge-only workspace probes and searches without loading tools, memory or business data', async () => {
   const f = fixture(); const caps = await getAgentKnowledgeCapabilitiesFor(f.deps, f.auth(), f.route.route_key);

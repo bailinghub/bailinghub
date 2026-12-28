@@ -20,7 +20,7 @@ export interface ResolvedCredentialRef {
 }
 
 function usableDbCredential(c: Credential | null): ResolvedLlmCredential | null {
-  if (!c || !c.enabled || c.kind === 'embedding') return null;
+  if (!c?.enabled || (c.kind !== 'chat' && c.kind !== 'both')) return null;
   return { base_url: c.base_url, api_key: c.api_key, default_model: c.default_model };
 }
 

@@ -532,3 +532,62 @@ test('GET /chat thread: 入站表单提交从 job metadata 回灌简化 interact
   });
   assert.equal(JSON.stringify(messages).includes('values'), false);
 });
+
+test('final stream markers and authorized history bind to one reply, without exporting storage IDs or history snippets', async () => {
+  const ref = { seq: 1, title: '操作手册', score: 0.8, source_label: '产品甲', kb_id: 'hidden-base', doc_id: 5, chunk_seq: 0,
+    revision: 'hidden-revision', snippet: 'short-passage' };
+  const job = finishedJob({
+    job_id: 'reference-answer', source: 'chat:pub_demo1234', thread_id: 7,
+    dispatch: { route_key: 'chat.main', kb_refs: [ref, { ...ref, seq: 2, doc_id: 6 }] },
+    metadata: { chat_entry: 'pub_demo1234', visitor_id: 'visitor-12345678', thread_id: 'case-1' },
+    result: { text: '这是资料 [2][9]。' },
+  });
+  const broker = new InMemoryJobStreamBroker();
+  broker.publish(job.job_id, { type: 'delta', data: { text: 'draft [1]', round: 1 } });
+  broker.seal(job.job_id);
+  const stream = new FakeResponse();
+  await handleChatEventsFor(streamDeps(job, broker), request(), stream as unknown as ServerResponse,
+    'pub_demo1234', job.job_id, new URL('https://hub.example.com/events'));
+  const output = Buffer.from(stream.body).toString('utf8');
+  assert.match(output, /"cited":false/);
+  assert.match(output, /"cited":true/);
+  assert.match(output, /"invalid_citations":\[9\]/);
+  assert.match(output, /short-passage/);
+  assert.doesNotMatch(output, /hidden-base|hidden-revision|doc_id|chunk_seq/);
+  let reads = 0;
+  const state = { getJob: async () => { reads++; return job; } } as unknown as RuntimeStateStore;
+  const config = {
+    chatEntries: { get: async () => entry() },
+    conversations: { findThread: async () => 7, threadMessages: async () => [
+      { direction: 'in', content: '原问题', job_id: job.job_id },
+      { direction: 'out', content: '本任务另一次回答 [1]', job_id: job.job_id },
+      { direction: 'out', content: '这是资料 [2][9]。', job_id: job.job_id },
+    ] },
+  } as unknown as ConfigStoreContract;
+  const history = async () => {
+    const res = new FakeResponse();
+    await handleChatThreadFor({ ...deps(entry()), runtimeStoresFor: () => ({ state, config }) }, request(), res as unknown as ServerResponse,
+      'pub_demo1234', new URL('https://hub.example.com/chat/pub_demo1234/thread?visitor_id=visitor-12345678&thread_id=case-1'));
+    const body = responseJson(res);
+    assert.doesNotMatch(JSON.stringify(body), /hidden-base|hidden-revision|doc_id|chunk_seq|short-passage/);
+    return body.messages as Record<string, unknown>[];
+  };
+  const messages = await history();
+  assert.equal(reads, 1);
+  assert.equal(messages[1]?.references, undefined);
+  assert.deepEqual(messages[2]?.invalid_citations, [9]);
+  assert.deepEqual((messages[2]?.references as {cited: boolean}[]).map(x => x.cited), [false, true]);
+  job.dispatch!.kb_hide_citations = true;
+  const hidden = await history();
+  assert.equal(hidden[2]?.references, undefined);
+  assert.equal(hidden[2]?.invalid_citations, undefined);
+  assert.doesNotMatch(String(hidden[2]?.t), /\[2\]|\[9\]/);
+  const hiddenStream = new FakeResponse();
+  await handleChatEventsFor(streamDeps(job, new InMemoryJobStreamBroker()), request(), hiddenStream as unknown as ServerResponse,
+    'pub_demo1234', job.job_id, new URL('https://hub.example.com/events'));
+  assert.doesNotMatch(Buffer.from(hiddenStream.body).toString('utf8'), /references|short-passage|\[2\]|\[9\]/);
+  assert.match(String(job.result?.text), /\[2\]/);
+  delete job.dispatch!.kb_hide_citations;
+  job.metadata!.visitor_id = 'other-visitor';
+  assert.equal((await history())[2]?.references, undefined);
+});

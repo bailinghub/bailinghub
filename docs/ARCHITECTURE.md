@@ -405,7 +405,8 @@ MCP tools            /                     -> MCP projection
 - `route-config`：路由配置模型，负责 route 到 target/tools/kb/delivery/memory/budget 的保存前校验与规范化；
 - `config-route-repository`：触发路由仓储，负责场景编排配置的 list/get/upsert/delete；
 - `config-client-repository`：接入方仓储，负责 app token、路由/渠道白名单、启停和 last_used 观测；
-- `config-credential-repository`：模型凭证仓储，负责 chat/embedding/both 凭证、密钥保留和 last_used 观测；
+- `config-credential-repository` 管理 chat、embedding、both 和独立的 rerank 凭证，保留密钥并记录最近使用时间。
+- `kb-retrieval` 负责路由检索、文档复核和可选重排。`kb-lexical` 从现有分段构建进程内关键词索引，`kb-ranking` 合并候选。详见[知识检索设置](user-guide/console-map.md#知识库)。
 - `config-channel-repository`：渠道仓储，负责入站/出站渠道配置，以及密钥字段传空保留；
 - `config-tool-provider-repository`：工具源仓储，负责 provider spec、密钥、刷新策略、嵌入配置与启停；
 - `config-admin-repository`：管理员与后台会话仓储，负责账号、角色、登录时间、会话签发、滑动续期与吊销；

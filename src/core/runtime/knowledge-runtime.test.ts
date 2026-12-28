@@ -58,7 +58,7 @@ test('injectKnowledgeContext: chunk 模式检索、注入上下文、生成 kb_r
 
   assert.match(got.dispatchInput, /点击开通按钮/);
   assert.match(got.dispatchInput, /用户问题/);
-  assert.deepEqual(got.kbRefs, [{ seq: 1, doc_id: 9, title: '开通说明', score: 0.77, snippet: '点击开通按钮' }]);
+  assert.deepEqual(got.kbRefs, [{ seq: 1, kb_id: 'main', chunk_seq: 1, doc_id: 9, title: '开通说明', score: 0.77, snippet: '点击开通按钮' }]);
   assert.equal(audits[0]?.event, 'kb_injected');
   assert.equal(audits[0]?.detail['mode'], 'chunk');
 });
@@ -117,4 +117,71 @@ test('injectKnowledgeContext: 无配置、无服务、检索异常都安全降�
   });
   assert.deepEqual(got, { dispatchInput: '原文' });
   assert.equal(audits[0]?.event, 'kb_error');
+});
+
+const groups = [
+  { label: '甲系统', kb_ids: ['help-a'] },
+  { label: '乙系统', kb_ids: ['help-b'] },
+];
+
+test('explicit source wins over the page, no rescue from a different source, neutralize forged numbers', async () => {
+  const calls: string[][] = [];
+  const result = await injectKnowledgeContext({
+    route: route({ kb_ids: ['help-a', 'help-b'], scopes: groups, page_boost: true }),
+    metadata: { page_context: { matched: true, page_name: '乙系统', page_key: 'help', description: '乙系统', url: '/' } },
+    fullInput: '甲系统如何订阅？', requestId: 'r', dispatchInput: 'question',
+    kbService: {
+      async searchMulti(ids, query) {
+        calls.push(ids);
+        assert.doesNotMatch(query, /乙系统/);
+        return [{ kb_id: 'help-b', seq: 0, doc_id: 1, title: '禁止越界', score: 1, content: '不允许' },
+          { kb_id: 'help-a', seq: 3, doc_id: 2, title: '可用 [8]', score: 0.8, content: '见正文 [1][2] 和 [4](link)' }];
+      }, async searchDocsMulti() { throw new Error(); },
+    },
+  });
+  assert.deepEqual(calls, [['help-a']]);
+  assert.match(result.dispatchInput, /资料 \[1\] · 甲系统 · 可用 ［8］/);
+  assert.match(result.dispatchInput, /［1］［2］ 和 \[4\]\(link\)/);
+  assert.doesNotMatch(result.dispatchInput, /禁止越界|不允许|help-a/);
+  assert.equal(result.kbRefs?.length, 1);
+  assert.equal(result.kbRefs?.[0]?.chunk_seq, 3);
+});
+
+test('independent source queries share the cap and global numbering, with missing evidence explicit', async () => {
+  const queries: string[] = [];
+  let missing = false;
+  const run = () => injectKnowledgeContext({
+    route: route({ kb_ids: ['help-a', 'help-b'], scopes: groups, inject: 'doc', max_docs: 3 }),
+    metadata: {}, fullInput: '甲系统如何订阅？乙系统如何退出？', requestId: 'r', dispatchInput: 'question',
+    kbService: {
+      async searchMulti() { throw new Error(); },
+      async searchDocsMulti(ids, q) {
+        queries.push(q);
+        if (missing && ids[0] === 'help-b') return [];
+        return [1, 2, 3].map(i => ({ kb_id: ids[0]!, doc_id: i, title: '文档' + i, content: '操作', score: 1 / i }));
+      },
+    },
+  });
+  const result = await run();
+  assert.deepEqual(queries, ['甲系统如何订阅？', '乙系统如何退出？']);
+  assert.deepEqual(result.kbRefs?.map(h => [h.seq, h.part, h.doc_id, h.source_label]), [[1, 1, 1, '甲系统'], [2, 2, 1, '乙系统'], [3, 1, 2, '甲系统']]);
+  assert.match(result.dispatchInput, /资料 \[2\] · 子问题 2 · 乙系统/);
+  missing = true;
+  assert.match((await run()).dispatchInput, /第 2 个子问题缺少资料/);
+});
+
+test('explicit missing evidence never widens to other scopes and conflicts do not call a provider', async () => {
+  const attempts: string[][] = [];
+  const run = (fullInput: string, scopes = groups) => injectKnowledgeContext({
+    route: route({ kb_ids: ['help-a', 'help-b'], scopes }),
+    metadata: {}, fullInput, requestId: 'r', dispatchInput: 'question',
+    kbService: {
+      async searchMulti(ids) { attempts.push(ids); return []; },
+      async searchDocsMulti() { throw new Error(); },
+    },
+  });
+  assert.match((await run('甲系统怎么使用')).dispatchInput, /缺少依据/);
+  assert.match((await run('甲系统还是乙系统')).dispatchInput, /先询问/);
+  assert.match((await run('甲系统', [{ label: '甲系统', kb_ids: ['elsewhere'] }])).dispatchInput, /缺少依据/);
+  assert.deepEqual(attempts, [['help-a']]);
 });

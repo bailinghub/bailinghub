@@ -190,6 +190,12 @@ export async function inspectConfig(
     }
     const knowledge = routeKnowledgeConfig(route.knowledge);
     if (knowledge) {
+      if (knowledge.rerank) {
+        const c = credMap.get(knowledge.rerank.credential);
+        if (!c?.enabled || c.kind !== 'rerank') {
+          add(diags, 'error', 'route', id, 'knowledge.rerank.credential 需要已启用的重排凭证，当前将保留原检索顺序');
+        }
+      }
       for (const kbId of knowledge.kb_ids) {
         const kb = kbMap.get(kbId);
         if (!kb) add(diags, 'error', 'route', id, `knowledge 引用的知识库 ${kbId} 不存在`);

@@ -102,6 +102,19 @@ test('prepareCredentialConfig: 规范化凭证用途并保留 api_key 编辑语�
   if (customAlias.ok) assert.equal(customAlias.value.default_model, 'private model alias');
 });
 
+test('prepareCredentialConfig: 重排为独立用途，校验地址、模型和密钥格式', () => {
+  const input = { name: 'relevance', kind: 'rerank', base_url: 'https://model.example.com/v1', default_model: 'model-1' } as const;
+  const result = prepareCredentialConfig(input);
+  assert.ok(result.ok);
+  assert.equal(result.value.kind, 'rerank');
+  assert.equal(result.value.api_key, '');
+  assert.ok(prepareCredentialConfig({ ...input, default_model: '', base_url: 'http://127.0.0.1:8899/v1' }).ok);
+  for (const invalid of [
+    { base_url: 'http://model.example.com' }, { base_url: 'https://example.com/rerank?query=secret' },
+    { default_model: 'x'.repeat(65) }, { default_model: 'model 1' }, { api_key: 'key\nheader' },
+  ]) assert.equal(prepareCredentialConfig({ ...input, ...invalid }).ok, false);
+});
+
 test('prepareTargetConfig: inhub 目标必须有内置适配器，自定义目标走 executor', () => {
   const ok = prepareTargetConfig({ name: ' llm ', kind: 'inhub', timeout_ms: '9999999' as any }, {
     hasInhubAdapter: (name) => name === 'llm',

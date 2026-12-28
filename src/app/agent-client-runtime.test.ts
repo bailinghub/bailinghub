@@ -5,7 +5,7 @@ import type { AgentSession, Client, Route, ToolProvider } from '../core/contract
 import type { ConfigStoreContract } from '../infrastructure/config/configstore';
 import type { AgentClientRunRecord } from '../infrastructure/config/config-agent-client-runtime-repository';
 import { AgentClientRuntimeConflictError } from '../infrastructure/config/config-agent-client-runtime-repository';
-import { readAgentKnowledgeFor } from './agent-knowledge';
+import { agentKnowledgeRevision, readAgentKnowledgeFor, searchAgentKnowledgeFor } from './agent-knowledge';
 import { agentKnowledgeDocumentRevision, type KbService } from '../services/kb';
 import type { RuntimeStateStore } from '../core/state/state-contracts';
 import type { ToolProxyDeps } from './tool-proxy';
@@ -200,6 +200,124 @@ test('Agent legacy turn still injects existing full knowledge and rejects unknow
   const context = (await prepareAgentTurnFor(fx.deps, auth(), 'tenant-agent', input))['context'] as Record<string, any>;
   assert.equal(context.knowledge[0].content, 'LEGACY_BODY');
   assert.equal(context.knowledge_delivery, undefined);
+});
+
+function scopedRuntime(inject: 'doc' | 'chunk' = 'doc') {
+  const f = fixture();
+  const current = { ...route(), tools: {}, memory: { summary_enabled: true, recent_messages: 8 },
+    knowledge: { kb_ids: ['kb-private-a', 'kb-private-b'], page_boost: true, inject, top_k: 2, max_docs: 2,
+      scopes: [{ label: '甲系统', aliases: ['ERP'], kb_ids: ['kb-private-a'] }, { label: '乙系统', kb_ids: ['kb-private-b'] }] } };
+  f.setRoute(current);
+  f.deps.toolProxyDeps.cfg = { server: { token: 'synthetic-knowledge-signing-key' } } as AppConfig;
+  const calls: Array<[string[], string]> = [];
+  const documents = ['kb-private-a', 'kb-private-a', 'kb-private-b'].map((kb_id, i) => {
+    const content = '正文' + i; const title = '指南' + i;
+    return { kb_id, doc_id: i + 1, title, content, seq: 0, score: 1 - i / 10, summary: title,
+      revision: agentKnowledgeDocumentRevision(title, content) };
+  });
+  const fetch = async (kb: string[], query: string) => {
+    calls.push([kb, query]);
+    return documents.filter(doc => kb.includes(doc.kb_id));
+  };
+  f.deps.kbService = {
+    [inject === 'doc' ? 'searchDocsMulti' : 'searchMulti']: fetch,
+    searchForAgent: async (kb: string[], q: string) => ({ status: 'ok', truncated: false, documents: await fetch(kb, q) }),
+    getAgentDocumentSnapshot: async (kb: string, id: number) => documents.find(d => d.kb_id === kb && d.doc_id === id),
+  } as unknown as KbService;
+  return { ...f, current, calls, async turn(user_input: string, onDemand = false) {
+    const result = await prepareAgentTurnFor(f.deps, auth(), current.route_key, {
+      client_conversation_id: 'c1', client_turn_id: 't1', user_message_id: 'm1', user_input,
+      page_context: { title: '乙系统退款入口' }, ...(onDemand ? { knowledge_delivery: 'on_demand' } : {}),
+    });
+    return result.context as Record<string, any>;
+  } };
+}
+
+test('scoped inline documents and chunks split fairly and retain matching ordered refs without KB IDs', async () => {
+  for (const mode of ['doc', 'chunk'] as const) {
+    const f = scopedRuntime(mode);
+    const context = await f.turn('甲系统如何开单？乙系统如何退款？');
+    assert.deepEqual(f.calls, [[['kb-private-a'], '甲系统如何开单？'], [['kb-private-b'], '乙系统如何退款？']]);
+    assert.deepEqual(context.knowledge.map((row: any) => [row.ref, row.title, row.content]), [
+      ['knowledge:1', '甲系统 · 指南0', '正文0'], ['knowledge:2', '乙系统 · 指南2', '正文2'],
+    ]);
+    assert.deepEqual(context.knowledge_refs.map((row: any) => [row.ref, row.title, row.doc_id]), [
+      ['knowledge:1', '甲系统 · 指南0', 1], ['knowledge:2', '乙系统 · 指南2', 3],
+    ]);
+    assert.doesNotMatch(JSON.stringify(context), /kb-private/);
+  }
+});
+
+test('turn selection scans the original question before truncating or adding page hints, and fences replays after scope changes', async () => {
+  for (const onDemand of [false, true]) {
+    const f = scopedRuntime();
+    const question = '说明'.repeat(1100) + '请问 ERP 如何开单？';
+    const context = await f.turn(question, onDemand);
+    assert.deepEqual(f.calls.map(call => call[0]), [['kb-private-a']]);
+    assert.ok(f.calls[0]![1].length <= 2000);
+    assert.match(f.calls[0]![1], /ERP 如何开单？$/);
+    assert.doesNotMatch(f.calls[0]![1], /乙系统/);
+    assert.match(context.knowledge_scope_revision, /^[0-9a-f]{64}$/);
+    if (onDemand) {
+      const hint = context.knowledge_delivery.hints[0];
+      const read = await readAgentKnowledgeFor(f.deps, auth(), f.current.route_key, { ref: hint.ref, run_id: RUN_ID });
+      assert.equal(read.title, '甲系统 · 指南0');
+    } else assert.equal(context.knowledge[0].title, '甲系统 · 指南0');
+    f.current.knowledge.scopes = [];
+    const changed = (error: unknown) => error instanceof AgentToolApiError && error.code === 'knowledge_scope_changed';
+    await assert.rejects(f.turn(question, onDemand), changed);
+    await assert.rejects(searchAgentKnowledgeFor(f.deps, auth(), f.current.route_key, { run_id: RUN_ID, query: '开单' }), changed);
+    assert.equal(f.calls.length, 1);
+  }
+});
+
+test('scoped turns stop at a scope switch, omit unbound summaries and retain only verified same-scope follow-ups', async () => {
+  const f = scopedRuntime();
+  const store = f.deps.toolProxyDeps.configStore!;
+  const selected = '33333333-3333-4333-8333-333333333333'; const other = '44444444-4444-4444-8444-444444444444';
+  const revision = agentKnowledgeRevision(f.current);
+  const original = f.repo.getRun;
+  store.agentClientRuntime!.getRun = async id => {
+    const run = await original();
+    if (!run || id === RUN_ID) return run;
+    return { ...run, run_id: id, status: 'completed', user_input: id === selected ? '甲系统怎么开单？' : '乙系统怎么开单？',
+      context: { context: { knowledge_scope_revision: revision } } };
+  };
+  const row = (agent_run_id: string, direction: string, content: string) =>
+    ({ direction, content, agent_run_id, job_id: null, created_at: '2026-01-01T00:00:00.000Z' });
+  store.conversations.threadMessages = async () => [
+    row(other, 'in', '乙系统怎么开单？'), row(other, 'out', '过时的步骤 [1]'),
+    row(selected, 'in', '甲系统怎么开单？'), row(selected, 'out', '金额 120 元 [1]，详见 knowledge:1。'),
+  ];
+  const result = await f.turn('ERP 如何退款？');
+  assert.equal(result.memory.summary, null);
+  assert.deepEqual(result.memory.recent.map((r: any) => r.content), ['甲系统怎么开单？', '金额 120 元 ［1］，详见 旧资料 1。']);
+  assert.equal(result.memory_refs[0].prior_messages, 2);
+});
+
+test('enabling scopes invalidates a previously unrestricted cached turn before replay', async () => {
+  const f = scopedRuntime();
+  const scopes = f.current.knowledge.scopes;
+  f.current.knowledge.scopes = [];
+  const before = await f.turn('乙系统如何退款？');
+  assert.equal(before.knowledge_scope_revision, undefined);
+  assert.equal(before.memory.summary, '之前讨论员工');
+  f.current.knowledge.scopes = scopes;
+  await assert.rejects(f.turn('乙系统如何退款？'),
+    (error: unknown) => error instanceof AgentToolApiError && error.code === 'knowledge_scope_changed');
+  assert.equal(f.calls.length, 1);
+});
+
+test('a scoped turn without a valid selection neither queries other libraries nor reuses unattributed history', async () => {
+  for (const malformed of [false, true]) {
+    const f = scopedRuntime();
+    if (malformed) f.current.knowledge.scopes[0]!.kb_ids = [];
+    const context = await f.turn(malformed ? '甲系统如何退款？' : '甲系统还是乙系统？');
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(context.knowledge, []);
+    assert.deepEqual(context.memory, { summary: null, recent: [] });
+    assert.match(context.instructions, malformed ? /配置不可用/ : /先向用户确认/);
+  }
 });
 
 test('Agent Runtime memory keeps new execution facts bounded and source-labelled without business text', async () => {

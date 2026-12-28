@@ -34,6 +34,8 @@ workspace can bootstrap and prepare a turn with an empty business tool catalog.
 Raw JSON for `turns` and `complete` is limited to 512 KiB. Parsed values still have strict field
 limits; the service rejects invalid input instead of truncating it silently.
 
+Routes with an answer policy include guidance in existing turn instructions. External agents must verify their own citations and live results. Strict excerpt verification covers only hub-hosted model replies. Knowledge and tool permissions remain unchanged.
+
 Hosts supporting the [Agent knowledge protocol](AGENT_KNOWLEDGE_API.en.md) may explicitly request
 `knowledge_delivery: "on_demand"` in a turn. This option is part of the immutable turn request hash.
 The server echoes the negotiated mode in `context.knowledge_delivery`, retaining instructions,

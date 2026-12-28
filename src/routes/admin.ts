@@ -27,7 +27,7 @@ import { handleAdminUsageApiFor } from './admin-usage';
 import { resolveLlmCredential } from '../core/runtime/credential-resolver';
 import { providerModelContext } from '../modules/usage/model-context';
 import { handleAdminDemoDatasetApiFor, type DemoDatasetServiceContract } from './admin-demo-dataset';
-import { refreshTargets, type TargetRegistry } from '../core/targets/registry';
+import { defaultTargetRegistry, refreshTargets, type TargetRegistry } from '../core/targets/registry';
 import type { AppConfig } from '../core/config/config';
 import type { RuntimeStateStore } from '../core/state/state-contracts';
 import type { ConfigStoreContract } from '../infrastructure/config/configstore';
@@ -148,7 +148,8 @@ export async function handleAdminApiFor(deps: AdminApiDeps, method: string, path
   for (const [re, readPerm, writePerm] of PERM_RULES) {
     if (!re.test(path)) continue;
     // hittest 是 POST 但本质是读（花的是检索费不是改数据）
-    const isRead = method === 'GET' || /\/hittest$/.test(path) || path === '/admin/api/routes/auto-preview';
+    const isRead = method === 'GET' || /\/hittest$/.test(path) || path === '/admin/api/routes/auto-preview'
+      || (method === 'POST' && path === '/admin/api/kb/compare-route');
     if (!can(principal, isRead ? readPerm : writePerm)) return deny();
     break;
   }
@@ -224,7 +225,13 @@ export async function handleAdminApiFor(deps: AdminApiDeps, method: string, path
   if (await handleAdminAccessApiFor({ configStore, stateStore: deps.stateStore, now: deps.now }, method, path, req, res, principal)) return true;
   if (await handleAdminToolProviderApiFor({ cfg: deps.cfg, configStore, stateStore: deps.stateStore, toolIndex: deps.toolIndex, now: deps.now, sleep: deps.sleep }, method, path, req, res, principal)) return true;
   if (await handleAdminChatApiFor({ configStore, canManageBilling: can(principal, 'usage:issuers') }, method, path, req, res)) return true;
-  if (await handleAdminKbApiFor({ kbService: deps.kbService, kbSync: deps.kbSync, stateStore: deps.stateStore, now: deps.now }, method, path, req, res)) return true;
+  const targets = deps.targetRegistry ?? defaultTargetRegistry;
+  const previewAdapter = path === '/admin/api/kb/compare-answers' && targets.enabled('llm') && targets.getAdapter('llm');
+  if (await handleAdminKbApiFor({ kbService: deps.kbService, kbSync: deps.kbSync, stateStore: deps.stateStore, now: deps.now,
+    canCompareAnswers: can(principal, 'kb:write') && can(principal, 'credentials:read') && can(principal, 'routes:write'),
+    answerPreview: previewAdapter ? { adapter: previewAdapter, cfg: deps.cfg, credentials: configStore.credentials, isPaused: deps.isPaused } : undefined,
+    getRoute: key => configStore.routes.get(key), canCompareRoutes: can(principal, 'kb:read') && can(principal, 'routes:read'),
+    canCompareRerank: can(principal, 'kb:write') && can(principal, 'credentials:read') }, method, path, req, res)) return true;
   if (await handleAdminInfraApiFor({ configStore }, method, path, req, res)) return true;
   if (await handleAdminDispatchConfigApiFor({ configStore, defaultProfile: deps.cfg.defaultProfile, refreshTargets: deps.refreshTargets, targetRegistry: deps.targetRegistry }, method, path, req, res)) return true;
 

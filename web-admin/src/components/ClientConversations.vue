@@ -172,6 +172,8 @@ const turns = computed(() => groupAuditTurns(events.value));
 const memberCards = computed(() => members.value.map(member => ({ ...member, context: auditMemberContext(member, conversation.value) })));
 const loadedMessageCount = computed(() => events.value.filter(event => event.kind === 'user_message' || event.kind === 'assistant_message').length);
 function conversationTitle(item: AuditConversation): string {
+  const preview = conversations.value.find(row => row.kind === 'audit' && row.conversation_id === item.conversation_id)?.title?.trim();
+  if (preview) return preview;
   if (item.first_user_preview?.trim()) return item.first_user_preview.trim();
   const id = item.client_conversation_id;
   return `${item.client_app_id} · ${id.length > 12 ? '…' + id.slice(-12) : id}`;

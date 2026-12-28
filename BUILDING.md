@@ -5,7 +5,7 @@ Use Node.js 22 and npm. Start in a clean directory. For a release build choose a
 ```sh
 git clone https://github.com/bailinghub/bailinghub.git
 cd bailinghub
-git checkout --detach v0.12.3
+git checkout --detach v0.13.0
 npm ci
 npm run typecheck
 npm test

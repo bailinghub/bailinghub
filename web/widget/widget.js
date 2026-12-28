@@ -315,7 +315,11 @@
     .rate .done { border: none; color: #b8b0a4; cursor: default; padding: 2px 4px; }
     .refs-panel { align-self: flex-start; width: min(82%, 360px); margin-top: -2px; padding-left: 6px;
       font-size: 11px; color: #8a8378; line-height: 1.7; }
-    .refs-panel span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .refs-panel span, .refs-panel summary { display: block; overflow-wrap: anywhere; padding: 2px 0; }
+    .refs-panel summary { display: list-item; cursor: pointer; }
+    .refs-panel details p { margin: 3px 0 4px 1em; overflow-wrap: anywhere; }
+    .refs-panel strong { display: block; margin-top: 5px; color: #61594e; }
+    .refs-panel .refs-warning { color: #9a4f1f; }
     .refs-panel b { color: #6f685c; font-weight: 600; }
     .fbbox { align-self: flex-start; width: min(82%, 360px); display: flex; flex-direction: column; gap: 6px;
       margin-top: -2px; padding-left: 6px; }
@@ -1110,14 +1114,43 @@
     return b;
   }
 
+  function replyReferences(response) {
+    const refs = Array.isArray(response.references) ? response.references.slice() : [];
+    const invalid = response.invalid_citations;
+    if (Array.isArray(invalid) && invalid.length) refs.push({ missing: invalid.filter(Number.isInteger).slice(0, 20) });
+    return refs.length ? refs : undefined;
+  }
+
   function renderRefsPanel(refs) {
     const box = document.createElement('div');
     box.className = 'refs-panel';
-    for (const r of refs || []) {
-      const s = document.createElement('span');
-      s.innerHTML = `<b>[${Number(r.seq) || '?'}]</b> `;
-      s.append(String(r.title || '来源'));
-      box.appendChild(s);
+    const rows = (refs || []).filter(r => r && !r.missing);
+    const grouped = rows.some(r => typeof r.cited === 'boolean');
+    for (const cited of [true, false]) {
+      const group = rows.filter(r => (r.cited === true) === cited);
+      if (!group.length) continue;
+      const heading = document.createElement('strong');
+      heading.textContent = cited ? '回答已标注' : grouped ? '未标注的检索结果' : '检索结果';
+      box.appendChild(heading);
+      for (const row of group) {
+        const item = document.createElement(row.snippet ? 'details' : 'span');
+        const label = document.createElement(row.snippet ? 'summary' : 'span');
+        label.textContent = '[' + (Number(row.seq) || '?') + '] ' + (row.source_label ? row.source_label + ' · ' : '') + (row.title || '来源');
+        item.appendChild(label);
+        if (row.snippet) {
+          const excerpt = document.createElement('p');
+          excerpt.textContent = String(row.snippet);
+          item.appendChild(excerpt);
+        }
+        box.appendChild(item);
+      }
+    }
+    for (const row of refs || []) {
+      if (!row || !Array.isArray(row.missing) || !row.missing.length) continue;
+      const note = document.createElement('span');
+      note.className = 'refs-warning';
+      note.textContent = '本轮没有对应资料 ' + row.missing.map(n => '[' + n + ']').join(' ');
+      box.appendChild(note);
     }
     return box;
   }
@@ -1278,7 +1311,7 @@
   }
   function mergeServerMessages(msgs) {
     const byJob = {};
-    for (const m of history) { if (m.j) byJob[m.j] = { v: m.v, c: m.c, refs: m.refs }; }
+    for (const m of history) { if (m.j) byJob[m.j] = { v: m.v, c: m.c }; }
     const localInteractions = {};
     for (const m of history) {
       const interaction = normalizeInteractionMeta(m && (m.i || m.interaction));
@@ -1286,7 +1319,8 @@
     }
     history = msgs.map((m) => ({
       r: m.r, t: m.t, e: false, j: m.j || undefined, atts: m.atts,
-      ...(m.j && byJob[m.j] ? { v: byJob[m.j].v, c: byJob[m.j].c, refs: byJob[m.j].refs } : {}),
+      ...(m.j && byJob[m.j] ? { v: byJob[m.j].v, c: byJob[m.j].c } : {}),
+      ...(m.r === 'a' ? { refs: replyReferences(m) } : {}),
       ...((normalizeInteractionMeta(m.interaction) || (m.j && localInteractions[m.j])) ? { i: normalizeInteractionMeta(m.interaction) || localInteractions[m.j] } : {}),
     }));
     saveHistory();
@@ -1440,7 +1474,7 @@
         if (!bubble) return false;
         text = String(resp.reply || '（无内容）');
         flush(true, resp.job_id);
-        const refs = Array.isArray(resp.references) ? resp.references : undefined;
+        const refs = replyReferences(resp);
         const atts = Array.isArray(resp.attachments) ? resp.attachments : undefined;
         appendExtras('a', false, { refs, jobId: resp.job_id, atts, copyText: text }, bubble);
         history.push({ r: 'a', t: text, j: resp.job_id, refs, atts }); saveHistory();
@@ -1510,7 +1544,7 @@
   function appendAssistantResponse(resp, live) {
     if (live && live.finalize(resp)) return;
     const reply = resp.done ? (resp.reply || '（无内容）') : '处理时间较长，请稍后回来查看。';
-    const refs = Array.isArray(resp.references) ? resp.references : undefined;
+    const refs = replyReferences(resp);
     const atts = Array.isArray(resp.attachments) ? resp.attachments : undefined;
     const jobId = resp.done && !resp.error ? resp.job_id : undefined;
     addMsg('a', reply, !!resp.error, { refs, jobId, atts, typing: true });
@@ -1794,8 +1828,9 @@
       setTyping(false);
       const reply = result.done ? (planErrors[result.code || result.error] || result.reply || '（无内容）') : '任务已受理，仍在处理中，请勿重复发送。';
       const jobId = result.done && !result.error ? response.job_id : undefined;
-      addMsg('a', reply, !!result.error, { jobId, refs: result.references, atts: result.attachments });
-      history.push({ r: 'a', t: reply, e: !!result.error, j: jobId, refs: result.references, atts: result.attachments });
+      const refs = replyReferences(result);
+      addMsg('a', reply, !!result.error, { jobId, refs, atts: result.attachments });
+      history.push({ r: 'a', t: reply, e: !!result.error, j: jobId, refs, atts: result.attachments });
       return accepted;
     } catch (error) {
       if (!signal.aborted) {

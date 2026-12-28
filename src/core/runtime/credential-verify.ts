@@ -1,9 +1,10 @@
 import type { Credential } from '../contracts/types';
+import { rerankEndpoint, RerankRequestError, rerankViaApi } from './rerank';
 
-export type CredentialVerifyCapability = 'chat' | 'vision' | 'embedding';
+export type CredentialVerifyCapability = 'chat' | 'vision' | 'embedding' | 'rerank';
 
 export interface CredentialVerifyInput {
-  credential: Pick<Credential, 'base_url' | 'api_key' | 'default_model'>;
+  credential: Pick<Credential, 'base_url' | 'api_key' | 'default_model'> & Partial<Pick<Credential, 'kind' | 'enabled'>>;
   capability: CredentialVerifyCapability;
   model?: string;
   timeout_ms?: number;
@@ -76,13 +77,33 @@ export async function verifyCredentialConnection(
   const capability = input.capability;
   const model = String(input.model ?? input.credential.default_model ?? '').trim();
   const timeoutMs = Math.max(1000, Math.min(Number(input.timeout_ms ?? 30000) || 30000, 120000));
-  const path = capability === 'embedding' ? '/embeddings' : '/chat/completions';
-  const url = endpoint(input.credential.base_url, path);
+  const path = capability === 'rerank' ? rerankEndpoint(input.credential.base_url)?.path ?? '/rerank'
+    : capability === 'embedding' ? '/embeddings' : '/chat/completions';
   const started = Date.now();
+  if ((capability === 'rerank') !== (input.credential.kind === 'rerank')) {
+    return result({ ok: false, capability, model, endpoint: path, started, message: '重排凭证仅可验证重排能力，其他凭证不能用于重排' });
+  }
   if (!model) {
     return result({ ok: false, capability, model: '', endpoint: path, started, message: '验证模型必填：请填写默认模型或在验证窗口指定模型' });
   }
 
+  if (capability === 'rerank') {
+    const base = { capability, model, endpoint: path, started };
+    try {
+      const { tokens } = await rerankViaApi(input.credential, model, '如何查询订单进度？', [
+        '在订单详情中查看当前进度。', '在显示设置中修改字体。',
+      ], { timeoutMs, fetchImpl });
+      return result({ ...base, ok: true, message: '重排接口已返回两段资料的有效分数' + (tokens !== undefined ? `，用量 ${tokens} Token` : '') });
+    } catch (error) {
+      const failure = error instanceof RerankRequestError ? error : undefined;
+      const message = failure?.kind === 'timeout' ? '重排验证超时'
+        : failure?.kind === 'invalid_response' ? '重排响应无效，请核对端点、候选编号和相关性分数'
+        : '重排请求失败，请核对地址、授权和模型 ID';
+      return result({ ...base, ok: false, status: failure?.status, message });
+    }
+  }
+
+  const url = endpoint(input.credential.base_url, path);
   const body = capability === 'embedding'
     ? { model, input: 'bailing credential health check' }
     : {

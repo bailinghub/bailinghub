@@ -60,6 +60,15 @@ const route: Route = {
   tools: { sources: [{ provider: 'biz-tools', allow: ['order.*'] }], builtin: { send_message: { channels: ['ops-wecom'] } } },
 };
 
+test('inspectConfig: 只有启用的独立重排凭证才可用于重排', async () => {
+  const knowledge = { kb_ids: ['guide'], retrieval: 'hybrid', rerank: { credential: 'rank', model: 'demo', candidates: 8 } };
+  for (const [kind, enabled] of [['chat', true], ['both', true], ['embedding', true], ['rerank', false], ['rerank', true]] as const) {
+    const report = await inspectConfig(store({ routes: [{ ...route, knowledge }], targets: [target],
+      credentials: [cred, { ...cred, name: 'rank', kind, enabled }] }), { cfg: cfg() });
+    assert.equal(report.diagnostics.some((d) => d.message.includes('knowledge.rerank.credential')), kind !== 'rerank' || !enabled);
+  }
+});
+
 test('inspectConfig: 健康配置通过', async () => {
   const report = await inspectConfig(store({
     routes: [route],

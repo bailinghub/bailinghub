@@ -73,7 +73,7 @@ test('assembleDispatchContext: 按 权限→知识→页面→会话→用户输
   assert.deepEqual(got.userImages, ['https://img.example.com/u.png']);
   assert.deepEqual(got.userAudio, ['https://audio.example.com/u.webm']);
   assert.deepEqual(got.userFiles, [{ url: 'https://cdn.example.com/a.csv', name: '文件：材料.csv' }]);
-  assert.deepEqual(got.kbRefs, [{ seq: 1, doc_id: 3, title: '开户指南', score: 0.9, snippet: '点击开户按钮' }]);
+  assert.deepEqual(got.kbRefs, [{ seq: 1, kb_id: 'main', chunk_seq: 1, doc_id: 3, title: '开户指南', score: 0.9, snippet: '点击开户按钮' }]);
 
   const input = got.dispatchInput;
   const posPermission = input.indexOf('【本次任务权限：只读】');
@@ -103,4 +103,47 @@ test('assembleDispatchContext: 无 route/store/kb 时退化为清洗后的用户
   assert.equal(got.kbRefs, undefined);
   assert.deepEqual(got.userImages, []);
   assert.deepEqual(got.userAudio, []);
+});
+
+test('scoped memory excludes thread summaries, mismatched scopes, missing evidence and old reference numbers', async () => {
+  const recent = new Map<string, string>();
+  const keys: string[] = [];
+  let legacyReads = 0;
+  let unavailable = false;
+  const run = (question: string) => assembleDispatchContext({
+    route: route({ knowledge: { kb_ids: ['guide', 'pro'], scopes: [
+      { label: '标准版', kb_ids: ['guide'] }, { label: '专业版', kb_ids: ['pro'] },
+    ] } }),
+    fullInput: question, requestId: 'r1', metadata: {}, threadId: 7, memoryEnabled: true,
+    memory: resolveMemoryConfig({ summary_enabled: true }),
+    memoryStore: {
+      async getThreadMemory() { legacyReads++; return { summary: '旧摘要', summary_upto_id: 5 }; },
+      async recentMessagesAfter() { legacyReads++; return []; },
+      async recentKnowledgeMessages(_id, key) {
+        keys.push(key);
+        return recent.has(key) ? [{ content: recent.get(key)!, direction: 'out', created_at: new Date(0).toISOString() }] : [];
+      },
+    },
+    knowledgeService: {
+      async searchMulti(ids) { return unavailable ? [] : [{ kb_id: ids[0]!, doc_id: 4, seq: 0, title: '手册', content: '新的资料', score: 0.7 }]; },
+      async searchDocsMulti() { throw new Error(); },
+    },
+  });
+  const first = await run('标准版怎么设置');
+  assert.ok(first.kbScopeKey);
+  recent.set(first.kbScopeKey, '上轮步骤 [12]');
+  const second = await run('标准版在哪儿下载');
+  assert.match(second.dispatchInput, /上轮步骤/);
+  assert.doesNotMatch(second.dispatchInput, /\[12\]|旧摘要/);
+  const other = await run('专业版怎么安装');
+  assert.doesNotMatch(other.dispatchInput, /上轮步骤|旧摘要/);
+  assert.notEqual(other.kbScopeKey, first.kbScopeKey);
+  assert.equal((await run('标准版还是专业版')).kbScopeKey, undefined);
+  assert.equal(legacyReads, 0);
+  assert.equal(keys.length, 3);
+  unavailable = true;
+  const noEvidence = await run('标准版还能导出吗');
+  assert.equal(noEvidence.kbScopeKey, undefined);
+  assert.doesNotMatch(noEvidence.dispatchInput, /上轮步骤|旧摘要/);
+  assert.match(noEvidence.dispatchInput, /缺少依据/);
 });

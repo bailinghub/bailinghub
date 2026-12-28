@@ -160,6 +160,8 @@ state、member_count、confirmed_count、last_sequence、message_count、turn_co
 
 客户端归档归入 `client`。线程按首条独立入站消息判断来源，已按 run ID 和 thread ID 关联归档的入站消息跳过。全部入站消息均已归档的线程可从归档或原授权记录查阅。没有入站消息且存在实际渠道送达记录的线程归入 `delivery`。渠道送达可能来自任务结果推送、助手发送工具或成功的 `/send` 请求。列表来源本身无法确定具体触发器。
 
+列表的 `title` 最多展示 96 个字符。普通线程取消息 ID 最大的独立入站消息，纯送达线程取消息 ID 最大的有效送达记录。客户端归档按 `sequence` 取最后一条用户消息，没有用户消息时取最后一条助手消息，两者都没有时返回 null。此规则不改变归档头的 `first_user_preview` 或列表的最近活动时间。
+
 `GET /admin/api/conversation-audits/:id?after_sequence=0&limit=100` 返回 schema
 `bailing.agent-conversation-audit-detail.v1`、`conversation`、`members`、`events`、has_more、next_after_sequence。
 成员包含 session_id/display_label/confirmed；确认后有冻结的 principal/on_behalf_of。

@@ -215,7 +215,7 @@ POST /admin/api/smoke
 
 ## 2.1 知识检索：`POST /kb/search`
 
-图书馆的纯检索口（只还原料，不做问答；问答走 `/run` 的路由+knowledge 注入）。
+该接口按向量相似度返回片段。`score` 和 `min_score` 使用余弦相似度。路由的混合检索、重排设置仅作用于路由知识注入和 Agent 知识检索。独立检索请求不能指定重排凭证、模型或地址。见[后台配置与对比](user-guide/console-map.md#知识库)。
 
 ```jsonc
 // 请求（admin token 或接入方 token；接入方与 /run 共用限速桶）
@@ -612,9 +612,17 @@ AI 的回复是 **GitHub 风味 markdown**。为让没有 markdown 渲染器的�
     { "type": "image", "url": "https://…png", "caption": "操作截图" },
     { "type": "file",  "url": "https://…/手册.pdf", "name": "对接手册.pdf" }
   ],
-  "references": [ … ]
+  "references": [
+    { "seq": 1, "title": "导出说明", "score": 0.83, "snippet": "打开报表…", "source_label": "桌面版", "cited": true }
+  ]
 }
 ```
+
+**聊天引用**
+
+聊天终态响应与 SSE 的 `done` 以同一份最终正文为准。`references` 可选，按本轮注入顺序返回，`seq` 从 1 开始，`title` 为标题，`score` 为检索得分，`snippet` 为短摘录。配置了对外范围时可包含 `source_label`。新增的 `cited` 表示最终正文有匹配的数字引用标记（如 `[2]`），不保证文字结论正确。旧响应没有该字段时按检索结果处理。分组、排序或隐藏未标注结果时请保留原 `seq`。有候选但标记无法对应时，`invalid_citations` 最多列出 20 个不同的无效编号，不自动改配。临时增量、图片、代码和内联链接中的编号不作为依据。
+
+同一入口、访客及会话的历史回答可返回相同的来源标题、序号、得分与标注状态，省略摘录。仅依据作答当时的任务快照，原任务无法核对时不补造来源。内部 `dispatch.kb_refs` 可记录库、文档、片段、子问及修订，`kb_scope_key` 用于隔离近期上下文，两者都不作为公开聊天字段。范围配置及试查见[控制台指南](user-guide/console-map.md)。
 
 **附件类型（按需扩展）：**
 

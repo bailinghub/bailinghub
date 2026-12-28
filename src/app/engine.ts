@@ -30,7 +30,8 @@ import { createSummaryRuntime } from '../core/runtime/summary-runtime';
 import { launchJobRecord, rejectLaunchJob, type LaunchSpec } from '../core/runtime/launch-runtime';
 import { createInhubRuntime, type PreparedInhubJob } from '../core/runtime/inhub-runtime';
 import { checkLaunchBudget } from '../core/runtime/budget-runtime';
-import { assembleDispatchContext } from '../core/runtime/context-runtime';
+import type { AnswerEvidence } from '../core/runtime/knowledge-answer';
+import { assembleDispatchContext, sanitizeUserInput } from '../core/runtime/context-runtime';
 import { resolveMemoryConfig } from '../core/runtime/memory';
 import type { AppConfig } from '../core/config/config';
 import type { RuntimeStateStore } from '../core/state/state-contracts';
@@ -263,7 +264,13 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
     const route = routeKey && deps.configStore ? await deps.configStore.routes.get(routeKey).catch(() => null) : null;
     const projectPath = job.project ? await deps.resolveProjectPath(job.project) : null;
     const session: SessionTarget = { sessionId: job.session_id ?? randomUUID(), isContinue: !!job.dispatch?.is_continue };
-    const fullInput = job.input ?? job.input_preview ?? '';
+    let fullInput = job.input ?? job.input_preview ?? '';
+    // Older in-hub jobs could persist an already assembled prompt. Never index old evidence on a retry.
+    if (job.dispatch?.kb_refs?.length && fullInput.includes('【知识参考】')) {
+      const original = await deps.configStore?.conversations.rawInputForJob(job.job_id);
+      if (!original) throw new Error('无法恢复知识检索的原始问题，请重新提问');
+      fullInput = sanitizeUserInput(original);
+    }
     const memCfg = resolveMemoryConfig((route?.memory ?? job.dispatch?.memory) as Record<string, unknown> | undefined);
     const a = await assembleDispatchContext({
       route,
@@ -279,18 +286,23 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
       knowledgeService: job.dispatch?.chat_billing_bound ? null : deps.kbService,
       audit: (event, detail) => deps.stateStore.appendAudit({ ts: deps.now(), job_id: job.job_id, request_id: job.request_id, event, detail }),
     });
+    const { kb_refs: _oldRefs, kb_scope_key: _oldScope, kb_hide_citations: _oldHide, ...prior } = job.dispatch ?? {};
     const dispatch = {
-      ...job.dispatch,
+      ...prior,
+      ...(route?.knowledge?.show_citations === false ? { kb_hide_citations: true } : {}),
+      ...(a.kbScopeKey ? { kb_scope_key: a.kbScopeKey } : {}),
       ...(a.kbRefs ? { kb_refs: a.kbRefs } : {}),
       ...(a.userImages.length ? { user_images: a.userImages } : {}),
       ...(a.userAudio.length ? { user_audio: a.userAudio } : {}),
       ...(a.userFiles.length ? { user_files: a.userFiles } : {}),
     } as Job['dispatch'];
-    const updated = await deps.stateStore.updateJob(job.job_id, { input: a.dispatchInput, dispatch });
-    return { job: updated ?? job, route, projectPath, fullInput: a.dispatchInput, session };
+    // Hold the sanitized question for a retry. The adapter still receives the freshly assembled prompt below.
+    const storedInput = routeKnowledgeConfig(route?.knowledge) || job.dispatch?.kb_refs ? fullInput : a.dispatchInput;
+    const updated = await deps.stateStore.updateJob(job.job_id, { input: storedInput, dispatch });
+    return { job: updated ?? job, route, projectPath, fullInput: a.dispatchInput, session, answerEvidence: a.answerEvidence };
   }
 
-  async function processJob(job: Job, route: Route | null, projectPath: string | null, fullInput: string, session: SessionTarget): Promise<void> {
+  async function processJob(job: Job, route: Route | null, projectPath: string | null, fullInput: string, session: SessionTarget, answerEvidence?: AnswerEvidence): Promise<void> {
     await deps.queue.run(async () => {
       if (deps.isPaused()) {
         await finish(job, { status: 'rejected', error: 'kill switch 暂停' });
@@ -389,10 +401,11 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
         makeSendToolDef: sendToolDef,
         runSendMessage: (sendJob, channels, args, audit) => runSendMessageFor(deps.configStore, sendJob, channels, args, audit, deps.channelSendFor),
         audit: (event, detail) => deps.stateStore.appendAudit({ ts: deps.now(), job_id: job.job_id, request_id: job.request_id, event, detail }),
-        stream: job.source.startsWith('chat:') && deps.jobStream
+        stream: job.source.startsWith('chat:') && !job.dispatch?.kb_hide_citations && deps.jobStream
           ? (event) => { try { deps.jobStream?.publish(job.job_id, event); } catch { /* 临时输出不能影响权威任务链 */ } }
           : undefined,
       });
+      if (answerEvidence) ctx.answerEvidence = answerEvidence;
       let result = await adapter.run(ctx);
       if (billed) result = { ...result, transient: false, output: { ...result.output, billing_operations: billingReceipts } };
       const uncertainty = ctx.tools?.executionUncertainty() ?? ctx.send?.executionUncertainty() ?? null;
