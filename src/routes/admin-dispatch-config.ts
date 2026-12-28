@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { prepareTargetConfig } from '../core/config/config-models';
 import { readBody, send } from '../app/http';
-import { prepareRouteConfig } from '../core/config/route-config';
+import { prepareRouteConfig, routeKnowledgeConfig } from '../core/config/route-config';
 import { defaultTargetRegistry, type TargetRegistry } from '../core/targets/registry';
 import type { ProjectReg, Route, TargetDef } from '../core/contracts/types';
 import { resolvePrincipal } from '../core/runtime/identity-runtime';
@@ -56,6 +56,14 @@ export async function handleAdminDispatchConfigApiFor(
         toolProviderExists: async (name) => !!(await configStore.toolProviders.get(name)),
       }, { defaultProfile: deps.defaultProfile });
       if (!prepared.ok) { send(res, 400, { error: prepared.error }); return true; }
+      const rank = routeKnowledgeConfig(prepared.route.knowledge)?.rerank;
+      if (rank) {
+        const credential = await configStore.credentials.get(rank.credential);
+        if (!credential?.enabled || credential.kind !== 'rerank') {
+          send(res, 400, { error: '请选择已启用的重排凭证，或关闭重排' });
+          return true;
+        }
+      }
       await configStore.routes.upsert(prepared.route);
       send(res, 200, { ok: true });
       return true;

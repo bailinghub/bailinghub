@@ -1,6 +1,7 @@
 // 聊天入口（公开面）：网页组件 → POST /chat/:entry → 同一条路由/总账/知识/工具链路。
 // entry_key 可公开；防滥用 = Origin 白名单 + 按 IP 限速 + 可停用。访客=匿名主体；签名访客票据(verifyVisitorTicket)验签后写 metadata.visitor_uid。
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { chatKnowledgeReferences, withoutHistoricalCitations } from '../core/runtime/knowledge-citations';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { ipOf, normalizeHttpMountPath, readBody, readBodyCapped, send } from '../app/http';
 import type { EngineRuntime } from '../app/engine';
@@ -199,18 +200,20 @@ function interactionMetadataMatches(
 }
 
 
+function visibleReply(job: Job | null | undefined, text: string): string {
+  return job?.dispatch?.kb_hide_citations && job.dispatch.kb_refs?.length ? withoutHistoricalCitations(text).trim() : text;
+}
+
 /** job → 聊天响应形态。错误不暴露内部细节（公开面）。references=知识检索命中（doc_id 留在中枢侧，不外露）。 */
 function chatShape(job: Job, visitorId: string): Record<string, unknown> {
   if (job.status === 'done') {
-    const r = (job.result ?? {}) as Record<string, unknown>;
-    const reply = typeof r['text'] === 'string' && r['text'] ? (r['text'] as string)
-      : r['report'] ? JSON.stringify(r['report']) : (job.raw_result ?? '（无内容）');
-    const refs = job.dispatch?.kb_refs;
+    const reply = visibleReply(job, chatJobReply(job)) || '（无内容）';
+    const refs = job.dispatch?.kb_hide_citations ? undefined : job.dispatch?.kb_refs;
     const attachments = extractAttachments(reply);
     return {
       done: true, job_id: job.job_id, visitor_id: visitorId, reply,
       ...(attachments.length ? { attachments } : {}),
-      ...(refs?.length ? { references: refs.map((x) => ({ seq: x.seq, title: x.title, score: x.score, snippet: x.snippet })) } : {}),
+      ...chatKnowledgeReferences(reply, refs),
     };
   }
   if (job.status === 'error' || job.status === 'rejected') {
@@ -538,16 +541,23 @@ export async function handleChatThreadFor(deps: ChatApiDeps, req: IncomingMessag
   if (!threadId) { send(res, 200, { visitor_id: visitor, messages: [] }); return; }
   const rows = await cfgStore.conversations.threadMessages(threadId, 50);
   // 出站消息现算富内容（图片/文件附件），与实时 chatShape 渲染口径一致；入站只回文本
+  const jobs = new Map<string, Promise<Job | null>>();
   const messages = await Promise.all(rows.map(async (m) => {
+    if (m.job_id && !jobs.has(m.job_id)) jobs.set(m.job_id, store.getJob(m.job_id).catch(() => null));
+    const job = m.job_id ? await jobs.get(m.job_id) : null;
     const atts = extractAttachments(m.content); // 入站也解析：用户上传的图片以 ![](url) 进消息，回灌后同样渲染成缩略图
     if (m.direction === 'in') {
-      const job = m.job_id ? await store.getJob(m.job_id).catch(() => null) : null;
       const interaction = job && job.thread_id === threadId && (job.metadata ?? {})['chat_entry'] === entryKey
         ? bailingFormHistoryInteraction((job.metadata ?? {})['interaction'])
         : undefined;
       return { r: 'u', t: m.content, j: m.job_id, ts: m.created_at, ...(atts.length ? { atts } : {}), ...(interaction ? { interaction } : {}) };
     }
-    return { r: 'a', t: m.content, j: m.job_id, ts: m.created_at, ...(atts.length ? { atts } : {}) };
+    // A rerun can share a job ID with an older message. Never attach a new snapshot to an old reply.
+    const mayRead = job && job.status === 'done' && job.thread_id === threadId && job.dispatch?.route_key === entry.route_key
+      && (billed ? billedJobBelongsTo(job, billed) : !job.metadata?.chat_billing)
+      && sourceJobBelongsToChat(job, entryKey, visitor, visitorUid, thread) && chatJobReply(job) === m.content;
+    const references = mayRead && !job?.dispatch?.kb_hide_citations ? chatKnowledgeReferences(m.content, job?.dispatch?.kb_refs, true) : {};
+    return { r: 'a', t: visibleReply(job, m.content), j: m.job_id, ts: m.created_at, ...(atts.length ? { atts } : {}), ...references };
   }));
   send(res, 200, { visitor_id: visitor, messages });
 }

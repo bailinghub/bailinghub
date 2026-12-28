@@ -20,7 +20,7 @@ export class MysqlKnowledgeRepository implements KnowledgeRepository {
   async listBases(): Promise<KbBaseWithStats[]> {
     const [rows] = await this.pool.query(
       'SELECT b.*, (SELECT COUNT(*) FROM bz_kb_docs d WHERE d.kb_id=b.kb_id) AS doc_count, ' +
-        '(SELECT COUNT(*) FROM bz_kb_chunks c WHERE c.kb_id=b.kb_id) AS chunk_count ' +
+        "(SELECT COUNT(*) FROM bz_kb_chunks c JOIN bz_kb_docs d ON d.doc_id=c.doc_id AND d.kb_id=c.kb_id WHERE c.kb_id=b.kb_id AND d.status='ready') AS chunk_count " +
         'FROM bz_kb_bases b ORDER BY b.kb_id',
     );
     return (rows as any[]).map((r) => ({ ...rowBase(r), doc_count: Number(r.doc_count), chunk_count: Number(r.chunk_count) }));
@@ -137,9 +137,19 @@ export class MysqlKnowledgeRepository implements KnowledgeRepository {
     return (rows as any[]).map((r) => ({ doc_id: Number(r.doc_id), title: String(r.title ?? ''), content: String(r.content ?? '') }));
   }
 
+  async listReadyDocuments(kbId: string, docIds: number[]): Promise<KbDocRecord[]> {
+    if (!docIds.length) return [];
+    const [rows] = await this.pool.query(
+      "SELECT d.* FROM bz_kb_docs d JOIN bz_kb_bases b ON b.kb_id=d.kb_id AND b.enabled=1 " +
+        "WHERE d.kb_id=? AND d.status='ready' AND d.doc_id IN (" + docIds.map(() => '?').join(',') + ')',
+      [kbId, ...docIds],
+    );
+    return (rows as any[]).map((r) => ({ ...rowDoc(r), content: String(r.content ?? ''), content_hash: String(r.content_hash ?? '') }));
+  }
+
   async listIndexRows(kbId: string): Promise<KbIndexRecord[]> {
     const [rows] = await this.pool.query(
-      'SELECT c.id,c.doc_id,c.seq,c.content,c.embedding,d.title FROM bz_kb_chunks c JOIN bz_kb_docs d ON d.doc_id=c.doc_id WHERE c.kb_id=?',
+      "SELECT c.id,c.doc_id,c.seq,c.content,c.embedding,d.title FROM bz_kb_chunks c JOIN bz_kb_docs d ON d.doc_id=c.doc_id AND d.kb_id=c.kb_id WHERE c.kb_id=? AND d.status='ready' ORDER BY c.id",
       [kbId],
     );
     return (rows as any[]).map((r) => ({

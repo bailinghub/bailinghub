@@ -94,6 +94,12 @@ test('Config JSON Schemas: 路由、目标和工具治理关键契约对齐', ()
   assert.equal(target.properties.timeout_ms.maximum, 3600000);
 
   const llm = common.$defs.llmTargetConfig;
+  const knowledge = common.$defs.knowledgeConfig.properties;
+  assert.deepEqual(knowledge.retrieval.enum, ['vector', 'hybrid']);
+  assert.equal(knowledge.retrieval.default, 'vector');
+  assert.deepEqual(knowledge.rerank.required, ['credential', 'model', 'candidates']);
+  assert.equal(knowledge.rerank.additionalProperties, false);
+  assert.deepEqual(knowledge.rerank.properties.candidates.enum, [8, 20]);
   assert.deepEqual(llm.required, ['credential']);
   assert.equal(llm.properties.temperature.maximum, 2);
   assert.deepEqual(llm.properties.input.properties.image.properties.mode.enum, ['tool', 'prepass', 'inline', 'off']);
@@ -134,7 +140,7 @@ test('Config JSON Schemas: 接入方、渠道、存储桶和工具源契约对�
   assert.equal(channel.properties.config.properties.reply_wait_ms.maximum, 4500);
   assert.deepEqual(channel.allOf[0].then.properties.config.required, ['token', 'aes_key']);
 
-  assert.deepEqual(credential.properties.kind.enum, ['chat', 'embedding', 'both']);
+  assert.deepEqual(credential.properties.kind.enum, ['chat', 'embedding', 'both', 'rerank']);
   assert.deepEqual(credential.required, ['name', 'kind', 'base_url', 'api_key', 'enabled']);
 
   assert.deepEqual(client.required, ['app_id', 'name', 'allowed_routes', 'allowed_channels', 'rate_limit_per_min', 'enabled']);

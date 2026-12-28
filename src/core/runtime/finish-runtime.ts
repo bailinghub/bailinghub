@@ -1,5 +1,6 @@
 // 收尾运行时：任务终态落库后，统一处理 finished 审计、出站总账、callback、delivery 与送达失败告警。
 // 不依赖 runtime 单例；engine 只注入收尾所需的状态仓库、会话账本、送达死信账本与出站能力。
+import { knowledgeCitations } from './knowledge-citations';
 import type { AuditEntry } from '../contracts/types';
 import type { Job } from '../contracts/types';
 import { notificationBackgroundWorkFor } from './notification-background-work';
@@ -59,6 +60,13 @@ export async function finishJob(job: Job, patch: Partial<Job>, deps: FinishRunti
     detail: { status: patch.status, cost_usd: updated?.usage?.cost_usd ?? 0 },
   }).catch(() => undefined); // The committed terminal/outbox must not be overwritten by an outer error handler.
 
+  if (updated.status === 'done' && updated.dispatch?.kb_refs?.length) {
+    const { cited, invalid } = knowledgeCitations(resultLedgerContent(updated), updated.dispatch.kb_refs);
+    await deps.store.appendAudit({
+      ts: deps.now(), job_id: job.job_id, request_id: job.request_id, event: 'kb_citations',
+      detail: { cited, invalid, candidates: updated.dispatch.kb_refs.length },
+    }).catch(() => undefined);
+  }
   const threadId = updated?.thread_id ?? job.thread_id;
   // 总账记出站（done 才记；失败不阻塞）。必须 await 后再交棒，保证同会话下一条装配能看到本条回复。
   if (updated && updated.status === 'done' && threadId && deps.conversationLedger) {
@@ -66,7 +74,7 @@ export async function finishJob(job: Job, patch: Partial<Job>, deps: FinishRunti
     if (content) {
       try { await deps.conversationLedger.appendMessage({ thread_id: threadId, direction: 'out', channel: 'hub', job_id: job.job_id, content }); }
       catch { /* 总账故障可降级：丢的是连续性不是任务 */ }
-      void deps.summarizeThread?.(job).catch(() => { /* 摘要失败不阻塞 */ });
+      if (!updated.dispatch?.kb_scope_key) void deps.summarizeThread?.(job).catch(() => { /* 摘要失败不阻塞 */ });
     }
   }
 

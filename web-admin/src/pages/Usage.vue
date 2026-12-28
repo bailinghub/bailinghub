@@ -1838,7 +1838,7 @@ async function loadServiceCredentials() {
   credentialsError.value = "";
   try {
     const items = await api<ServiceCredential[]>("/admin/api/credentials");
-    serviceCredentials.value = items.filter((c) => c.kind !== "embedding");
+    serviceCredentials.value = items.filter((c) => c.kind !== "embedding" && c.kind !== "rerank");
   } catch {
     credentialsError.value = "模型凭证读取失败，请重试。";
   } finally {

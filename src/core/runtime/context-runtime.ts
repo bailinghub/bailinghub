@@ -2,11 +2,14 @@
 // 本模块不依赖 runtime 单例；engine 只负责传入 store/service/audit，并决定本轮是否需要记忆装配。
 import { extractAudioUrls, extractFileRefs, extractImageUrls, type FileRef } from '../platform/content';
 import { stripFenceTokens } from '../platform/fence';
-import { injectKnowledgeContext, type KnowledgeServiceLike } from './knowledge-runtime';
+import { routeKnowledgeConfig } from '../config/route-config';
+import { separatesKnowledgeMemory, planKnowledgeScope } from '../config/knowledge-scope';
+import { knowledgeMemoryKey } from './knowledge-selection';
+import { injectKnowledgeContext, type KnowledgeInjectResult, type KnowledgeServiceLike } from './knowledge-runtime';
 import { injectMemoryContext, type MemoryStoreLike } from './memory-runtime';
 import type { MemoryConfig } from './memory';
 import { type ResolvedPage, renderPageContextBlock } from '../platform/pagecontext';
-import type { Job, Route } from '../contracts/types';
+import type { Route } from '../contracts/types';
 
 export type ContextAudit = (event: string, detail: Record<string, unknown>) => Promise<void>;
 
@@ -25,10 +28,9 @@ export interface DispatchContextInput {
   audit?: ContextAudit;
 }
 
-export interface DispatchContextResult {
+export interface DispatchContextResult extends KnowledgeInjectResult {
   safeInput: string;
-  dispatchInput: string;
-  kbRefs?: NonNullable<Job['dispatch']>['kb_refs'];
+  kbScopeKey?: string;
   userImages: string[];
   userAudio: string[];
   userFiles: FileRef[];
@@ -57,11 +59,15 @@ export function permissionPreamble(permission?: string): string {
 export async function assembleDispatchContext(input: DispatchContextInput): Promise<DispatchContextResult> {
   const safeInput = input.safeInput ?? sanitizeUserInput(input.fullInput);
   let dispatchInput = safeInput;
+  const knowledge = routeKnowledgeConfig(input.route?.knowledge);
+  const scoped = separatesKnowledgeMemory(knowledge);
+  const kbScopeKey = scoped && knowledge ? knowledgeMemoryKey(knowledge, planKnowledgeScope(knowledge, input.fullInput)) : undefined;
 
   dispatchInput = await injectMemoryContext({
     dispatchInput,
     threadId: input.threadId,
-    enabled: input.memoryEnabled,
+    enabled: input.memoryEnabled && (!scoped || !!kbScopeKey),
+    knowledgeKey: kbScopeKey,
     memory: input.memory,
     store: input.memoryStore,
     audit: input.audit,
@@ -76,6 +82,7 @@ export async function assembleDispatchContext(input: DispatchContextInput): Prom
     fullInput: input.fullInput,
     requestId: input.requestId,
     dispatchInput,
+    currentTurnInput: pageBlock ? pageBlock + '\n\n' + safeInput : safeInput,
     kbService: input.knowledgeService,
     audit: input.audit,
   });
@@ -88,6 +95,8 @@ export async function assembleDispatchContext(input: DispatchContextInput): Prom
     safeInput,
     dispatchInput,
     kbRefs: injected.kbRefs,
+    ...(injected.answerEvidence ? { answerEvidence: injected.answerEvidence } : {}),
+    ...(injected.kbRefs && kbScopeKey ? { kbScopeKey } : {}),
     userImages: extractImageUrls(input.fullInput),
     userAudio: extractAudioUrls(input.fullInput),
     userFiles: extractFileRefs(input.fullInput),

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import test from 'node:test';
+import { rowToolApproval } from '../core/config/config-codec';
 import type { ToolApproval } from '../core/contracts/types';
 import { approvalDetailView, approvalListView } from './admin-approval-view';
 import { handleAdminRuntimeApiFor, type AdminRuntimeApiDeps } from './admin-runtime';
@@ -76,6 +77,38 @@ async function request(path: string, permissions: string[], row: ToolApproval | 
     { kind: 'admin', via: 'session', username: 'reader', permissions });
   return { code, body: JSON.parse(response), reads, handled };
 }
+
+test('approval list and detail accept decoded MySQL JSON, verbatim JSON text and SQL NULL', async () => {
+  const intent = { action: 'example' };
+  const text = JSON.stringify(intent, null, 2);
+  for (const [stored, expectedText] of [[intent, JSON.stringify(intent)], [text, text], [null, undefined]] as const) {
+    const row = rowToolApproval({ ...approval(), intent_json: stored });
+    const list = await request('/admin/api/tool-approvals', ['runs:read'], row);
+    const detail = await request('/admin/api/tool-approvals/31/details', ['runs:read'], row);
+    assert.equal(list.code, 200);
+    assert.equal(detail.code, 200);
+    for (const view of [list.body[0], detail.body]) {
+      assert.equal(view.intent_json, expectedText);
+      assert.deepEqual(view.intent, stored === null ? undefined : intent);
+      assert.equal(view.args_json, row.args_json);
+    }
+  }
+});
+
+test('large decoded MySQL intents stay out of list responses and remain available in detail', async () => {
+  const intent = { description: '示例'.repeat(2048) };
+  const row = rowToolApproval({ ...approval(), intent_json: intent });
+  const list = await request('/admin/api/tool-approvals', ['runs:read'], row);
+  assert.equal(list.code, 200);
+  assert.equal(list.body[0].details_available, true);
+  assert.equal(list.body[0].intent_json, undefined);
+  assert.equal(list.body[0].intent, undefined);
+  const detail = await request('/admin/api/tool-approvals/31/details', ['runs:read'], row);
+  assert.equal(detail.code, 200);
+  assert.equal(detail.body.intent_json, JSON.stringify(intent));
+  assert.deepEqual(detail.body.intent, intent);
+  assert.equal(detail.body.args_json, row.args_json);
+});
 
 test('approval detail is runs:read-only, retrieves one snapshot and does not decide or continue', async () => {
   const row = approval({ source: { html: 'x'.repeat(64 * 1024), css: '' } });

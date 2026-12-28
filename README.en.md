@@ -29,11 +29,11 @@ You choose which business APIs become available. BailingHub connects the convers
   <img src="assets/readme-product-overview.en.svg" width="100%" alt="BailingHub connects conversational entry points to governed business capabilities while the business system remains the authority">
 </picture>
 
-## v0.12.3 · Security update for chat attachments
+## v0.13.0 · Knowledge retrieval, answer sources and recent conversations
 
-Some documents could open as pages in the browser when a user followed a chat attachment link. Core now downloads documents and keeps previews for supported images and audio. Upgrading from v0.12.2 requires no new database migrations or SDK changes.
+“How do I export a report?” can have different answers on desktop and mobile. A route can now narrow the search to the right guide, ask for clarification and show which sources the answer cites. Compare retrieval and answer policies in the console before enabling them.
 
-[Release notes](docs/RELEASE_NOTES_v0.12.3.en.md) · [Upgrade and SDK downloads](docs/UPGRADE_v0.12.3.en.md) · [Previous release](docs/RELEASE_NOTES_v0.12.2.en.md)
+[Release notes](docs/RELEASE_NOTES_v0.13.0.en.md) · [Upgrade and SDK downloads](docs/UPGRADE_v0.13.0.en.md) · [Previous release](docs/RELEASE_NOTES_v0.12.3.en.md)
 
 ## Operate the System by Conversation
 
@@ -123,7 +123,7 @@ To explore before installing, use the [online experience](https://trial.bailingh
 To run the complete disposable loop locally:
 
 ```bash
-git clone --branch v0.12.3 --depth 1 https://github.com/bailinghub/bailinghub.git
+git clone --branch v0.13.0 --depth 1 https://github.com/bailinghub/bailinghub.git
 cd bailinghub
 export BAILING_TOKEN="${BAILING_TOKEN:-$(openssl rand -hex 32)}"
 docker compose up --build
@@ -212,7 +212,7 @@ Run separate BailingHub deployments for mutually isolated organizations. A `clie
 - [HTTP Contract](docs/CONTRACT.en.md) — stable network and identity boundaries.
 - [Architecture](docs/ARCHITECTURE.en.md) — runtime layers and dependency direction.
 - [English Documentation Map](docs/README.en.md) — the complete public documentation index.
-- [Changelog](docs/CHANGELOG.en.md) and [v0.12.3](docs/RELEASE_NOTES_v0.12.3.en.md) — current release changes and upgrade notes.
+- [Changelog](docs/CHANGELOG.en.md) and [v0.13.0](docs/RELEASE_NOTES_v0.13.0.en.md) — current release changes and upgrade notes.
 
 ## Feedback and Ecosystem
 

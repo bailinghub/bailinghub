@@ -1,7 +1,6 @@
 // LLM 平台预设目录：控制台「模型凭证」按它给"选平台→自动带 base_url + 常用模型下拉"，只手填 Key。
 // 原则：能选就不填；聚合平台(模型成百上千/需接入点ID)才退化成手填+少量建议(freeModel)。
-// 都是 OpenAI 兼容 /v1 接口（中枢 llm 走 OpenAI 兼容协议）。
-// 凭证层只分两条调用通道：生成/理解类（chat/vision/audio/file）与向量化（embedding）。
+// 生成/理解类（chat/vision/audio/file）、向量化（embedding）和重排（rerank）分别选择凭证。
 // 下方细分只是控制台下拉建议，实际模型名仍允许手填。
 // 模型名随平台更新，列表是"常用建议"，下拉均 allow-create 可手填新模型。
 
@@ -14,6 +13,7 @@ export interface LlmProvider {
   audio?: string[];       // 语音转写 / 音频理解模型（/audio/transcriptions 或 chat/completions input_audio）
   file?: string[];        // 文件 / 长文档理解建议模型（仍属于生成/理解类）
   embedding?: string[];   // 向量模型（知识库与工具检索用）
+  rerank?: string[];      // 知识检索候选重排
   freeModel?: boolean;    // true=模型太多/需接入点ID，建议手填；列表仅作建议
   note?: string;          // 取 Key / 注意事项
   keyUrl?: string;        // 控制台拿 Key 的地址
@@ -31,6 +31,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
     audio: ['qwen3-asr-flash'],
     file: ['qwen-long', 'qwen-max', 'qwen-plus'],
     embedding: ['text-embedding-v4', 'text-embedding-v3'],
+    rerank: ['qwen3-rerank'],
     keyUrl: 'bailian.console.aliyun.com', note: '国内网络环境通常较稳定；Qwen2.5-VL 开源模型通常走自托管/聚合平台或专门部署，不作为百炼默认建议',
   },
   {

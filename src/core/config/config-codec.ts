@@ -108,7 +108,8 @@ export function rowPageContext(r: any): PageRule {
 }
 
 export function rowToolApproval(r: any): ToolApproval {
-  const intent = parseOptionalJson(r.intent_json);
+  const storedIntent = r.intent_json ?? undefined;
+  const intent = parseOptionalJson(storedIntent);
   return {
     id: Number(r.id), job_id: r.job_id, request_id: r.request_id, provider: r.provider,
     tool: r.tool, scope: r.scope, risk: r.risk,
@@ -116,7 +117,7 @@ export function rowToolApproval(r: any): ToolApproval {
     method: r.method ?? undefined, path: r.path ?? undefined,
     summary: r.summary ?? undefined,
     args_json: r.args_json ?? undefined, args_hash: r.args_hash,
-    intent_json: r.intent_json ?? undefined,
+    intent_json: typeof storedIntent === 'string' ? storedIntent : JSON.stringify(storedIntent),
     ...(intent ? { intent } : {}),
     on_behalf_of: r.on_behalf_of ?? undefined,
     status: r.status, decision_id: r.decision_id ?? undefined,

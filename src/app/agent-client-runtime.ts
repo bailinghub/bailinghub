@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto';
 import { AGENT_TOOL_CATALOG_SCHEMA, AgentToolApiError, listAgentToolsFor, resolveAgentRouteFor, searchAgentToolsFor, type AgentToolAuthContext, type AgentToolCatalog } from './agent-tool-invocations';
-import { prepareAgentKnowledgeFor } from './agent-knowledge';
+import {
+  agentKnowledgeRevision, agentKnowledgeScoped, agentKnowledgeTitle, assertKnowledgeTurnRevision, inlineKnowledgeGuard, prepareAgentKnowledgeFor,
+} from './agent-knowledge';
 import type { ToolProxyDeps } from './tool-proxy';
-import { routeAgentClientConfig, routeKnowledgeConfig } from '../core/config/route-config';
+import { routeAgentClientConfig, routeKnowledgeConfig, type RouteKnowledgeConfig } from '../core/config/route-config';
+import { planKnowledgeScope, type KnowledgeScopePlan } from '../core/config/knowledge-scope';
+import { answerInstructions } from '../core/runtime/knowledge-answer';
+import { neutralizeKnowledgeMarkers } from '../core/runtime/knowledge-citations';
+import { knowledgeMemoryKey, selectKnowledge } from '../core/runtime/knowledge-selection';
 import { resolveMemoryConfig } from '../core/runtime/memory';
 import { projectAgentExecutionMemory } from '../core/runtime/agent-execution-memory';
 import { agentDirectToolsConfig, maxToolCalls } from '../core/config/tools-config';
@@ -119,7 +125,9 @@ function safeRunId(value: string): string {
 function publicInstructions(route: Route): string {
   const system = safeText(route.target_config?.['system_prompt'], 40_000);
   const client = safeText(routeAgentClientConfig(route)?.instructions, 20_000);
-  return [system ? `【路由系统规则】\n${system}` : '', client ? `【本地 Agent 补充规则】\n${client}` : ''].filter(Boolean).join('\n\n');
+  const policy = routeKnowledgeConfig(route.knowledge)?.answer_policy;
+  const guide = policy ? answerInstructions(policy) : '';
+  return [system ? `【路由系统规则】\n${system}` : '', client ? `【本地 Agent 补充规则】\n${client}` : '', guide].filter(Boolean).join('\n\n');
 }
 
 async function authorizedRuntime(
@@ -214,8 +222,10 @@ export async function getAgentWorkspaceBootstrapFor(
   return profileFor(route, catalog, activeLimit);
 }
 
+interface RecentMessage { direction: string; content: string; created_at: string }
+
 function trimRecent(
-  rows: Array<{ direction: string; channel: string; content: string; created_at: string }>,
+  rows: RecentMessage[],
   cfg: ReturnType<typeof resolveMemoryConfig>,
 ): Array<Record<string, unknown>> {
   const result: Array<Record<string, unknown>> = [];
@@ -235,32 +245,53 @@ function trimRecent(
   return result;
 }
 
-async function knowledgeFor(deps: AgentClientRuntimeDeps, route: Route, query: string): Promise<{
+/** The thread summary has no knowledge lineage. Accept only a contiguous suffix of
+ * completed runs from the same session, route, policy and question selection. */
+async function scopedRecent(deps: AgentClientRuntimeDeps, auth: AgentToolAuthContext, run: AgentClientRunRecord,
+  cfg: RouteKnowledgeConfig, plan: KnowledgeScopePlan, revision: string, limit: number): Promise<RecentMessage[]> {
+  const expected = knowledgeMemoryKey(cfg, plan);
+  const store = deps.toolProxyDeps.configStore;
+  if (!expected || !store?.conversations.threadMessages || !store.agentClientRuntime) return [];
+  const rows = await store.conversations.threadMessages(run.thread_id, limit);
+  const verified = new Set<string>();
+  const recent: RecentMessage[] = [];
+  for (let i = rows.length - 1; i >= 0; --i) {
+    const row = rows[i]!;
+    const id = row.agent_run_id;
+    if (!id || id === run.run_id) break;
+    if (!verified.has(id)) {
+      const previous = await store.agentClientRuntime.getRun(id, auth.session.session_id, auth.client.app_id);
+      const saved = previous?.context?.context;
+      if (!previous || previous.run_id !== id || previous.status !== 'completed' ||
+        previous.thread_id !== run.thread_id || previous.route_key !== run.route_key ||
+        !isRecord(saved) || saved.knowledge_scope_revision !== revision ||
+        knowledgeMemoryKey(cfg, planKnowledgeScope(cfg, previous.user_input)) !== expected) break;
+      verified.add(id);
+    }
+    recent.unshift(row);
+  }
+  return recent;
+}
+
+async function knowledgeFor(deps: AgentClientRuntimeDeps, route: Route, cfg: RouteKnowledgeConfig, plan: KnowledgeScopePlan,
+  hint: string, guard?: () => Promise<boolean>): Promise<{
   items: Array<Record<string, unknown>>;
   refs: Array<Record<string, unknown>>;
 }> {
-  const cfg = routeKnowledgeConfig(route.knowledge);
-  if (!cfg || !deps.kbService) return { items: [], refs: [] };
+  if (!deps.kbService || !plan.parts.length) return { items: [], refs: [] };
   try {
-    if (cfg.inject === 'doc') {
-      const docs = await deps.kbService.searchDocsMulti(cfg.kb_ids, query.slice(0, 2000), Math.max(cfg.top_k, 8), cfg.min_score, cfg.max_docs);
-      return {
-        items: docs.map((doc, index) => ({ ref: `knowledge:${index + 1}`, title: safeText(doc.title, 300), content: safeText(doc.content, 6000) })),
-        refs: docs.map((doc, index) => ({ ref: `knowledge:${index + 1}`, doc_id: doc.doc_id, title: safeText(doc.title, 300), score: doc.score })),
-      };
-    }
-    const hits = await deps.kbService.searchMulti(cfg.kb_ids, query.slice(0, 2000), cfg.top_k, cfg.min_score);
+    const { hits } = await selectKnowledge(deps.kbService, route.route_key, cfg, plan, hint, guard);
+    const titles = hits.map(hit => safeText(agentKnowledgeTitle(hit.source_label, hit.title), 300));
     return {
-      items: hits.map((hit, index) => ({ ref: `knowledge:${index + 1}`, title: safeText(hit.title, 300), content: safeText(hit.content, 3000) })),
-      refs: hits.map((hit, index) => ({ ref: `knowledge:${index + 1}`, doc_id: hit.doc_id, title: safeText(hit.title, 300), score: hit.score })),
+      items: hits.map((hit, index) => ({ ref: `knowledge:${index + 1}`, title: titles[index], content: safeText(hit.content, cfg.inject === 'doc' ? 6000 : 3000) })),
+      refs: hits.map((hit, index) => ({ ref: `knowledge:${index + 1}`, doc_id: hit.doc_id, title: titles[index], score: hit.score })),
     };
   } catch { return { items: [], refs: [] }; }
 }
 
-function queryWithPage(input: AgentTurnInput): string {
+function pageHint(input: AgentTurnInput): string {
   const page = input.page_context ?? {};
-  const hint = ['title', 'page_name', 'page_key', 'url'].map((key) => safeText(page[key], 500)).filter(Boolean).join(' ');
-  return hint ? `${hint}\n${input.user_input}` : input.user_input;
+  return ['title', 'page_name', 'page_key', 'url'].map((key) => safeText(page[key], 500)).filter(Boolean).join(' ');
 }
 
 export async function prepareAgentTurnFor(
@@ -309,27 +340,56 @@ export async function prepareAgentTurnFor(
   }
   if (managedTask) await deps.toolProxyDeps.configStore!.agentTaskControl!.bindRuntimeRun(
     managedTask.taskId, managedTask.scopeHash, auth.session.session_id, reserved.run.run_id);
-  if (reserved.run.context) return reserved.run.context;
+  if (reserved.run.context) {
+    assertKnowledgeTurnRevision(reserved.run.context, route);
+    return reserved.run.context;
+  }
 
   // 先从总账装配本轮之前的记忆，再追加本轮 user visible message。
+  const hint = pageHint(input);
+  const query = hint ? `${hint}\n${input.user_input}` : input.user_input;
+  const cfg = routeKnowledgeConfig(route.knowledge);
+  // Keep legacy page ranking unchanged. Configured scopes always see the original, untruncated question.
+  const scoped = agentKnowledgeScoped(route);
+  const plan = cfg ? planKnowledgeScope(cfg, scoped ? input.user_input : query) : undefined;
+  const revision = scoped ? agentKnowledgeRevision(route) : undefined;
+  const guard = scoped || cfg?.retrieval === 'hybrid' || cfg?.rerank
+    ? inlineKnowledgeGuard(deps, auth, route, reserved.run.run_id) : undefined;
   const memoryCfg = resolveMemoryConfig(route.memory);
-  const threadMemory = memoryCfg.summary_enabled
+  const threadMemory = memoryCfg.summary_enabled && !scoped
     ? await deps.toolProxyDeps.configStore!.conversations.getThreadMemory(threadId)
     : { summary: null, summary_upto_id: 0 };
-  const recentRaw = await deps.toolProxyDeps.configStore!.conversations.recentMessagesAfter(threadId, threadMemory.summary_upto_id, memoryCfg.recent_messages);
+  const recentRaw = revision
+    ? cfg && plan ? await scopedRecent(deps, auth, reserved.run, cfg, plan, revision, memoryCfg.recent_messages) : []
+    : await deps.toolProxyDeps.configStore!.conversations.recentMessagesAfter(threadId, threadMemory.summary_upto_id, memoryCfg.recent_messages);
   const recent = trimRecent(recentRaw, memoryCfg);
-  const query = queryWithPage(input);
+  if (scoped) for (const row of recent) {
+    if (row.role !== 'assistant' || row.kind) continue;
+    // Historic numbers are not citations into this turn. Keep plain values, links and execution projections.
+    row.content = neutralizeKnowledgeMarkers(String(row.content).replace(/\bbkr1\.[\w-]+\.[\w-]+/gu, '〔旧引用〕')
+      .replace(/\bknowledge:(\d+)\b/gu, '旧资料 $1'));
+  }
   const [knowledge, selected, disclosure] = await Promise.all([
-    input.knowledge_delivery === 'on_demand' ? Promise.resolve({ items: [], refs: [] }) : knowledgeFor(deps, route, query),
+    input.knowledge_delivery === 'on_demand' || !cfg || !plan ? Promise.resolve({ items: [], refs: [] })
+      : knowledgeFor(deps, route, cfg, plan, scoped && cfg.page_boost ? hint : '', guard),
     agentDirectToolsConfig(route.tools)
       ? searchAgentToolsFor(deps.toolProxyDeps, auth, route.route_key, query, activeLimit)
       : Promise.resolve({ capability_revision: catalog.capability_revision, tools: [] }),
     input.knowledge_delivery === 'on_demand'
-      ? prepareAgentKnowledgeFor(deps, auth, route.route_key, { query: query.slice(0, 2000), run_id: reserved.run.run_id })
+      ? prepareAgentKnowledgeFor(deps, auth, route.route_key, {
+        query: (scoped ? query.trimStart() : query).slice(0, 2000), run_id: reserved.run.run_id,
+      }, revision)
       : Promise.resolve(null),
   ]);
+  // Tool discovery can outlive retrieval. Recheck before persisting a scoped context or its memory.
+  if (scoped && guard && !await guard()) {
+    throw new AgentToolApiError(409, 'knowledge_scope_changed', 'The knowledge scope changed; search again.');
+  }
   const profile = profileFor(route, catalog, activeLimit);
   const profileBody = profile['profile'] as Record<string, unknown>;
+  const scopeNote = plan?.mode === 'clarify' ? '本轮知识范围不明确，请先向用户确认。'
+    : plan?.mode === 'invalid' || (scoped && !cfg) ? '本轮知识来源配置不可用，请勿依据历史引用作答。'
+    : scoped ? '知识编号仅指本轮资料。按本轮来源分别回答，缺少依据时请说明，不沿用历史编号或其他范围的结论。' : '';
   const context: Record<string, unknown> = {
     schema_version: AGENT_TURN_CONTEXT_SCHEMA,
     run_id: reserved.run.run_id,
@@ -337,13 +397,14 @@ export async function prepareAgentTurnFor(
     profile_revision: profileBody['revision'],
     capability_revision: selected.capability_revision,
     context: {
-      instructions: profileBody['instructions'],
+      instructions: scopeNote ? [profileBody['instructions'], scopeNote].filter(Boolean).join('\n\n') : profileBody['instructions'],
       page_context: input.page_context ?? {},
       renderers: input.renderers ?? [],
       memory: { summary: safeText(threadMemory.summary, memoryCfg.summary_max_chars) || null, recent },
       memory_refs: [{ thread_id: threadId, summary_upto_id: threadMemory.summary_upto_id, prior_messages: recent.length }],
       knowledge: knowledge.items,
       knowledge_refs: knowledge.refs,
+      ...(revision ? { knowledge_scope_revision: revision } : {}),
       ...(disclosure ? { knowledge_delivery: { schema_version: 'bailing.agent-knowledge-delivery.v1',
         mode: 'on_demand', protocol: 'bailing.agent-knowledge.v1',
         knowledge_scope_revision: disclosure['knowledge_scope_revision'], status: disclosure['status'], hints: disclosure['hints'],
@@ -362,6 +423,7 @@ export async function prepareAgentTurnFor(
     if (error instanceof AgentClientRuntimeConflictError) throw new AgentToolApiError(409, 'turn_conflict', error.message);
     throw error;
   }
+  assertKnowledgeTurnRevision(finalized.context, route);
   await deps.stateStore.appendAudit({
     ts: deps.toolProxyDeps.now(), job_id: finalized.run_id, request_id: input.client_turn_id,
     event: 'agent_client_turn_context_ready',

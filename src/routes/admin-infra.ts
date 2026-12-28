@@ -8,7 +8,8 @@ import {
 } from '../core/config/config-models';
 import { errMsg, readBody, send } from '../app/http';
 import type { AlertRule, Channel, Credential, StorageBucket } from '../core/contracts/types';
-import { verifyCredentialConnection, type CredentialVerifyCapability } from '../core/runtime/credential-verify';
+import { verifyCredentialConnection } from '../core/runtime/credential-verify';
+import { rerankEndpoint } from '../core/runtime/rerank';
 import type { ConfigStoreContract } from '../infrastructure/config/configstore';
 import { maskChannelConfig, maskKey } from './admin-format';
 
@@ -37,9 +38,21 @@ export async function handleAdminInfraApiFor(
       const b = (await readBody(req)) as Partial<Credential>;
       const prepared = prepareCredentialConfig(b);
       if (!prepared.ok) { send(res, 400, { error: prepared.error }); return true; }
+      const value = prepared.value;
       try {
-        await configStore.credentials.upsert(prepared.value);
-      } catch (e) { send(res, 400, { error: errMsg(e) }); return true; }
+        if (!value.api_key) {
+          const previous = await configStore.credentials.get(value.name);
+          if (!previous) { send(res, 400, { error: '新建凭证必须填 API Key' }); return true; }
+          // 编辑时不让旧密钥转发到另一重排服务，也不允许跨重排用途复用隐藏的密钥。
+          if ((previous.kind === 'rerank' || value.kind === 'rerank') &&
+            (previous.kind !== value.kind || rerankEndpoint(previous.base_url)?.url !== rerankEndpoint(value.base_url)?.url)) {
+            send(res, 400, { error: '切换重排用途或更换重排地址需要重新填写 API Key' });
+            return true;
+          }
+          value.api_key = previous.api_key;
+        }
+        await configStore.credentials.upsert(value);
+      } catch { send(res, 400, { error: '凭证保存失败，请检查配置或稍后重试' }); return true; }
       send(res, 200, { ok: true });
       return true;
     }
@@ -51,9 +64,11 @@ export async function handleAdminInfraApiFor(
     if (!cred) { send(res, 404, { error: '凭证不存在' }); return true; }
     if (!cred.enabled) { send(res, 200, { ok: false, message: '凭证已禁用，未发起验证' }); return true; }
     const b = (await readBody(req)) as Record<string, unknown>;
-    const rawCapability = String(b['capability'] ?? (cred.kind === 'embedding' ? 'embedding' : 'chat'));
-    const capability: CredentialVerifyCapability =
-      rawCapability === 'embedding' || rawCapability === 'vision' || rawCapability === 'chat' ? rawCapability : 'chat';
+    const capability = b['capability'] ?? (cred.kind === 'embedding' || cred.kind === 'rerank' ? cred.kind : 'chat');
+    if (capability !== 'embedding' && capability !== 'vision' && capability !== 'chat' && capability !== 'rerank') {
+      send(res, 400, { error: '未知的凭证验证用途' });
+      return true;
+    }
     const model = String(b['model'] ?? cred.default_model ?? '').trim();
     const got = await verifyCredentialConnection({
       credential: cred,

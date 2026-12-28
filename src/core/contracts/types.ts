@@ -10,6 +10,20 @@ export const JOB_STATUSES = ['queued', 'running', 'dispatched', 'done', 'error',
 export const TERMINAL_JOB_STATUSES = ['done', 'error', 'rejected'] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
+/** Internal evidence snapshot. Chat and history project only the display fields. */
+export interface KnowledgeReference {
+  seq: number;
+  doc_id: number;
+  title: string;
+  score: number;
+  snippet: string;
+  kb_id?: string;
+  chunk_seq?: number;
+  revision?: string;
+  source_label?: string;
+  part?: number;
+}
+
 /** 调查任务（单一真值源） */
 export interface Job {
   job_id: string;
@@ -39,7 +53,7 @@ export interface Job {
   callback_url?: string;
   // 远端执行器派活相关（含 route 快照：route 之后可能改/删，故落到 job 上）；kb_refs=知识检索命中快照（引用来源回流）
   // user_images/user_audio/user_files=用户原始输入里的媒体 URL 快照（只取用户发的，不含知识库注入资产）；多模态适配器据此送模型，rerun 也能复现
-  dispatch?: { chat_billing_bound?: true; target_config?: Record<string, unknown>; is_continue?: boolean; delivery?: Record<string, unknown>; route_key?: string; route_name?: string; retry?: Record<string, unknown>; tools?: Record<string, unknown>; memory?: Record<string, unknown>; kb_refs?: Array<{ seq: number; doc_id: number; title: string; score: number; snippet: string }>; user_images?: string[]; user_audio?: string[]; user_files?: Array<{ url: string; name?: string }> };
+  dispatch?: { chat_billing_bound?: true; target_config?: Record<string, unknown>; is_continue?: boolean; delivery?: Record<string, unknown>; route_key?: string; route_name?: string; retry?: Record<string, unknown>; tools?: Record<string, unknown>; memory?: Record<string, unknown>; kb_refs?: KnowledgeReference[]; kb_hide_citations?: true; kb_scope_key?: string; user_images?: string[]; user_audio?: string[]; user_files?: Array<{ url: string; name?: string }> };
   attempts?: number; // 已重试次数
   run_after?: string; // queued 可被认领的最早时间（重试退避 / 延迟调度）
   claimed_at?: string; // 最近一次被 worker/executor 原子认领的时间
@@ -173,11 +187,11 @@ export interface AgentSession {
   revoked_at?: string;
 }
 
-/** 模型凭证（后台可配，不硬编码）：llm 对话与知识库 embedding 共用，按名引用。key 入库不回显。 */
+/** 模型凭证按名引用，key 入库不回显。both 仅含生成与向量化，重排单独授权。 */
 export interface Credential {
   name: string;
-  kind: 'chat' | 'embedding' | 'both';
-  base_url: string; // OpenAI 兼容接口前缀
+  kind: 'chat' | 'embedding' | 'both' | 'rerank';
+  base_url: string; // 模型接口前缀，重排凭证也支持完整重排端点
   api_key: string;
   default_model?: string;
   enabled: boolean;

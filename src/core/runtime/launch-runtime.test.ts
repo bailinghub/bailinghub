@@ -124,7 +124,7 @@ test('launchJobRecord: 远端执行器目标建单前完成上下文装配并等
   assert.match(d.jobs[0]!.input ?? '', /【知识参考】/);
   assert.match(d.jobs[0]!.input ?? '', /【会话背景】/);
   assert.equal(d.jobs[0]!.dispatch?.route_key, 'launch.route');
-  assert.deepEqual(d.jobs[0]!.dispatch?.kb_refs, [{ seq: 1, doc_id: 9, title: '开户指南', score: 0.91, snippet: '点击开户按钮' }]);
+  assert.deepEqual(d.jobs[0]!.dispatch?.kb_refs, [{ seq: 1, kb_id: 'main', chunk_seq: 1, doc_id: 9, title: '开户指南', score: 0.91, snippet: '点击开户按钮' }]);
   assert.deepEqual(d.jobs[0]!.dispatch?.user_images, ['https://img.example.com/a.png']);
   assert.deepEqual(d.jobs[0]!.dispatch?.user_audio, ['https://audio.example.com/a.webm']);
   assert.deepEqual(d.jobs[0]!.dispatch?.user_files, [{ url: 'https://cdn.example.com/open.csv', name: '文件：开户.csv' }]);

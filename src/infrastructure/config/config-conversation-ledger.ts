@@ -137,6 +137,22 @@ export class ConversationLedger {
     return (rows as any[]).reverse().map((r) => ({ direction: r.direction, channel: r.channel, content: r.content, created_at: new Date(r.created_at).toISOString() }));
   }
 
+  async recentKnowledgeMessages(threadId: number, key: string, n: number) {
+    const limit = Math.min(Math.max(Math.trunc(n) || 1, 1), 50);
+    const [rows] = await this.pool.query(
+      `SELECT m.direction,m.channel,m.content,m.created_at,JSON_UNQUOTE(JSON_EXTRACT(j.dispatch,'$.kb_scope_key')) AS scope_key
+       FROM bz_messages m LEFT JOIN bz_jobs j ON j.job_id=m.job_id AND j.thread_id=m.thread_id
+       WHERE m.thread_id=? AND (j.status='done' OR j.job_id IS NULL)
+       ORDER BY m.id DESC LIMIT ${limit}`, [threadId],
+    );
+    const recent = [];
+    for (const row of rows) {
+      if (!key || row.scope_key !== key) break;
+      recent.push({ direction: String(row.direction), channel: String(row.channel), content: String(row.content), created_at: new Date(row.created_at).toISOString() });
+    }
+    return recent.reverse();
+  }
+
   async unsummarizedMessages(threadId: number, afterId: number, limit = 500): Promise<Array<{ id: number; direction: string; channel: string; content: string; created_at: string }>> {
     const lim = Math.min(Math.max(limit, 1), 1000);
     const [rows] = await this.pool.query(

@@ -255,6 +255,8 @@ Admin list and detail headers can also include `first_user_preview`, the first 9
 
 Client archives appear under `client`. A thread takes its source from the earliest inbound message that lacks a verified archive link for its run and thread IDs. If all inbound messages are archived, the archive and the original-record directory provide access to the execution evidence. A thread with no inbound messages and at least one recorded channel delivery appears under `delivery`. Task result notifications, the assistant's channel-send tool and successful `/send` requests can each generate a delivery. The source alone does not identify a specific trigger.
 
+The feed's `title` previews up to 96 characters. Threads show the latest independent inbound message by message ID. Delivery-only threads show the latest qualifying delivery by message ID. Client archives use the latest user message by `sequence`, falling back to the latest assistant message or null if neither exists. The archive header's `first_user_preview` and the feed's activity timestamps remain unchanged.
+
 `GET /admin/api/conversation-audits/:id?after_sequence=0&limit=100` returns schema
 `bailing.agent-conversation-audit-detail.v1`, `conversation` (the header),
 `members`, `events`, `has_more` and `next_after_sequence`. Member views contain

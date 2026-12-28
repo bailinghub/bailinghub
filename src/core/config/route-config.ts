@@ -4,6 +4,7 @@ import { validateRouteToolsConfig, type ToolProviderExists } from './tools-confi
 import { normalizeTargetConfig, validateTargetConfig } from './target-config';
 import { validateBudgetPolicy } from '../runtime/budget-runtime';
 import { normalizeAudiencePolicy, validateAudiencePolicy } from '../runtime/identity-runtime';
+import { validateKnowledgeScopes, type KnowledgeScope } from './knowledge-scope';
 
 export interface RouteConfigDeps {
   targetExists: (target: string) => boolean | Promise<boolean>;
@@ -27,8 +28,19 @@ export interface RouteDeliveryConfig {
   [key: string]: unknown;
 }
 
-export interface RouteKnowledgeConfig {
+export interface KnowledgeRanking {
+  retrieval?: 'vector' | 'hybrid';
+  rerank?: { credential: string; model: string; candidates: 8 | 20 };
+}
+
+export const KNOWLEDGE_ANSWER_POLICIES = ['reference', 'preferred', 'strict'] as const;
+export type KnowledgeAnswerPolicy = typeof KNOWLEDGE_ANSWER_POLICIES[number];
+
+export interface RouteKnowledgeConfig extends KnowledgeRanking {
+  answer_policy?: KnowledgeAnswerPolicy;
+  show_citations?: boolean;
   kb_ids: string[];
+  scopes?: KnowledgeScope[];
   top_k: number;
   min_score: number;
   inject: 'chunk' | 'doc';
@@ -117,14 +129,48 @@ function validateDeliveryConfig(v: unknown): string | null {
   return null;
 }
 
-function validateKnowledgeConfig(v: unknown): string | null {
+/** Only a named administrator-managed credential may receive passages. */
+export function validateKnowledgeRanking(k: Record<string, unknown>): string | null {
+  if (k.retrieval !== undefined && k.retrieval !== 'vector' && k.retrieval !== 'hybrid') {
+    return 'knowledge.retrieval 仅支持 vector / hybrid';
+  }
+  if (k.rerank === undefined) return null;
+  const r = record(k.rerank);
+  if (!r || Object.keys(r).some((key) => !['credential', 'model', 'candidates'].includes(key))) {
+    return 'knowledge.rerank 仅支持 credential、model 和 candidates';
+  }
+  if (typeof r.credential !== 'string' || !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(r.credential)) {
+    return 'knowledge.rerank.credential 需要重排凭证名';
+  }
+  if (typeof r.model !== 'string' || !/^[^\s\p{Cc}]{1,128}$/u.test(r.model)) {
+    return 'knowledge.rerank.model 需要不含空白的模型名，最多 128 字符';
+  }
+  return r.candidates === 8 || r.candidates === 20 ? null : 'knowledge.rerank.candidates 仅支持 8 / 20';
+}
+
+function knowledgeIds(k: Record<string, unknown>): string[] {
+  if (Array.isArray(k.kb_ids)) {
+    return k.kb_ids.map(x => x !== null && typeof x === 'object' ? '' : String(x).trim()).filter(Boolean);
+  }
+  const id = cleanString(k.kb_id);
+  return id ? [id] : [];
+}
+
+function validateKnowledgeConfig(v: unknown, target: string): string | null {
   if (v === undefined || v === null) return null;
   const k = record(v);
   if (!k) return 'knowledge 必须是对象';
   if (!Object.keys(k).length) return null;
-  const kbIds = Array.isArray(k.kb_ids) ? k.kb_ids.map((x) => String(x).trim()).filter(Boolean) : [];
+  const kbIds = knowledgeIds(k);
   if (!cleanString(k.kb_id) && !kbIds.length) return 'knowledge.kb_id 或 knowledge.kb_ids 至少填一个';
   if (k.kb_ids !== undefined && (!Array.isArray(k.kb_ids) || !kbIds.length)) return 'knowledge.kb_ids 必须是非空数组';
+  if (k.answer_policy !== undefined && !KNOWLEDGE_ANSWER_POLICIES.some(p => p === k.answer_policy)) {
+    return 'knowledge.answer_policy 仅支持 reference / preferred / strict';
+  }
+  if (k.answer_policy === 'strict' && target !== 'llm') return '严格依据需要中枢托管的 llm 目标';
+  if (k.show_citations !== undefined && typeof k.show_citations !== 'boolean') return 'knowledge.show_citations 必须是布尔值';
+  const scopeError = validateKnowledgeScopes(k.scopes, Array.isArray(k.kb_ids) ? k.kb_ids : kbIds);
+  if (scopeError) return scopeError;
   const topKErr = intInRange(k.top_k, 'knowledge.top_k', 1, 20);
   if (topKErr) return topKErr;
   const minScoreErr = numInRange(k.min_score, 'knowledge.min_score', 0, 1);
@@ -134,7 +180,7 @@ function validateKnowledgeConfig(v: unknown): string | null {
   }
   const maxDocsErr = intInRange(k.max_docs, 'knowledge.max_docs', 1, 20);
   if (maxDocsErr) return maxDocsErr;
-  return boolIfPresent(k.page_boost, 'knowledge.page_boost');
+  return boolIfPresent(k.page_boost, 'knowledge.page_boost') ?? validateKnowledgeRanking(k);
 }
 
 function validateRetryConfig(v: unknown): string | null {
@@ -226,7 +272,7 @@ export async function validateRouteConfig(input: Partial<Route>, deps: RouteConf
   if (policy === 'per_key' && !cleanString(input.session_key_field)) return 'session_policy=per_key 时 session_key_field 必填';
 
   return validateDeliveryConfig(input.delivery)
-    ?? validateKnowledgeConfig(input.knowledge)
+    ?? validateKnowledgeConfig(input.knowledge, target)
     ?? validateRetryConfig(input.retry)
     ?? validateMemoryConfig(input.memory)
     ?? validateAgentClientConfig(input.agent_client)
@@ -293,12 +339,22 @@ export function routeDeliveryConfig(v: unknown): RouteDeliveryConfig | null {
 export function routeKnowledgeConfig(v: unknown): RouteKnowledgeConfig | null {
   const k = record(v);
   if (!k) return null;
-  const kbIds = Array.isArray(k.kb_ids)
-    ? k.kb_ids.map((x) => String(x).trim()).filter(Boolean)
-    : (cleanString(k.kb_id) ? [cleanString(k.kb_id)!] : []);
+  const kbIds = knowledgeIds(k);
   if (!kbIds.length) return null;
+  // An invalid historical or out-of-band edit must not enable a new model call.
+  const safe = { ...k };
+  // Keep malformed historical scopes visible to the planner, never downgrade them to unrestricted.
+  // If the original parent IDs themselves were invalid, string coercion cannot make them valid.
+  if (Array.isArray(k.scopes) && k.scopes.length && k.kb_ids !== undefined &&
+      (!Array.isArray(k.kb_ids) || k.kb_ids.some((id, i) => id !== kbIds[i]))) {
+    safe.scopes = null;
+  }
+  if (validateKnowledgeRanking(k)) {
+    delete safe.retrieval;
+    delete safe.rerank;
+  }
   return {
-    ...k,
+    ...safe,
     kb_ids: kbIds,
     top_k: intValue(k.top_k, 5, 1, 20),
     min_score: numValue(k.min_score, 0.35, 0, 1),

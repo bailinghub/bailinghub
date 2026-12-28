@@ -1,5 +1,6 @@
 // inhub 进程内执行运行时：负责 llm 等本地目标的 DB 认领、重跑、恢复与 retry 计时。
 // 不依赖 runtime 单例，也不 import engine；engine 只把 processJob 回调注入进来。
+import type { AnswerEvidence } from './knowledge-answer';
 import type { RetryDecision } from './execution-runtime';
 import type { AuditEntry, Job, Route, SessionTarget } from '../contracts/types';
 import { wakeNotificationOutboxFor } from './notification-outbox-work';
@@ -10,6 +11,7 @@ export type InhubProcessJob = (
   projectPath: string | null,
   fullInput: string,
   session: SessionTarget,
+  answerEvidence?: AnswerEvidence,
 ) => Promise<void>;
 
 export interface InhubStoreLike {
@@ -23,6 +25,7 @@ export interface InhubStoreLike {
 }
 
 export interface PreparedInhubJob {
+  answerEvidence?: AnswerEvidence;
   job: Job;
   route: Route | null;
   projectPath: string | null;
@@ -96,8 +99,8 @@ export function createInhubRuntime(deps: InhubRuntimeDeps): InhubRuntime {
     timer?.unref?.();
   };
 
-  const run = (job: Job, route: Route | null, projectPath: string | null, fullInput: string, session: SessionTarget) => {
-    const work = deps.runSerial(job.thread_id, () => deps.processJob(job, route, projectPath, fullInput, session)).catch(async (e) => {
+  const run = ({ job, route, projectPath, fullInput, session, answerEvidence }: PreparedInhubJob) => {
+    const work = deps.runSerial(job.thread_id, () => deps.processJob(job, route, projectPath, fullInput, session, answerEvidence)).catch(async (e) => {
       await failClaimed(job, `处理异常：${String(e)}`);
     });
     activeRuns.add(work);
@@ -123,7 +126,7 @@ export function createInhubRuntime(deps: InhubRuntimeDeps): InhubRuntime {
         }).catch(() => undefined);
         try {
           const prepared = await deps.prepareClaimedJob(claimed);
-          run(prepared.job, prepared.route, prepared.projectPath, prepared.fullInput, prepared.session);
+          run(prepared);
         } catch (e) {
           await failClaimed(claimed, `装配异常：${String(e)}`);
         }

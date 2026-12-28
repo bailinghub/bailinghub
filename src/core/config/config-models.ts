@@ -2,6 +2,7 @@ import { parseChatEntryBilling } from './chat-entry-billing';
 import { normalizeToolRateLimitPolicies } from '../contracts/tool-rate-limits';
 import { randomUUID } from 'node:crypto';
 import { validateBudgetPolicy } from '../runtime/budget-runtime';
+import { rerankEndpoint } from '../runtime/rerank';
 import type { PageRule } from '../platform/pagecontext';
 import type { AlertRule, Channel, ChatEntry, Client, Credential, ExecutorToken, StorageBucket, TargetDef, ToolProvider } from '../contracts/types';
 import { parseOpenApiSpec } from '../contracts/openapi-tools';
@@ -104,7 +105,15 @@ export function prepareCredentialConfig(input: Partial<Credential>): PrepareResu
   if (!name.ok) return name;
   const baseUrl = str(input.base_url);
   if (!baseUrl) return fail('base_url 必填');
-  const kind: Credential['kind'] = input.kind === 'embedding' || input.kind === 'both' ? input.kind : 'chat';
+  const kind = input.kind ?? 'chat';
+  if (kind !== 'embedding' && kind !== 'both' && kind !== 'chat' && kind !== 'rerank') return fail('凭证用途无效');
+  if (kind === 'rerank') {
+    if (!rerankEndpoint(baseUrl)) return fail('重排地址需使用 HTTPS，不能带账号、参数或片段。本机 HTTP 请使用带端口的 127.0.0.1 或 [::1]');
+    const model = optionalStr(input.default_model);
+    if (model && !/^[^\s\p{Cc}]{1,64}$/u.test(model)) return fail('重排默认模型 ID 最多 64 个字符，不能包含空白或控制字符');
+    const key = str(input.api_key);
+    if (key.length > 255 || /\p{Cc}/u.test(key)) return fail('重排 API Key 格式无效');
+  }
   return {
     ok: true,
     value: {

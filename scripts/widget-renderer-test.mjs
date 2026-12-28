@@ -404,6 +404,10 @@ try {
   assert.equal(afterRestart.mounts, afterRestart.destroys);
 
   serverMessages = [
+    { r: 'a', t: '回答 [2][7]', j: 'server-refs', references: [
+      { seq: 1, title: '普通手册', cited: false },
+      { seq: 2, title: '<em>部署</em>', cited: true, source_label: '产品甲' },
+    ], invalid_citations: [7] },
     { r: 'a', t: formBlock(formPayload), j: 'server-source-form' },
     {
       r: 'u',
@@ -425,6 +429,12 @@ try {
     return host?.shadowRoot?.querySelector('[data-form-id="refund_info"] .bf-status.receipt')?.textContent?.includes('已提交');
   });
   assert.equal(await historyPage.locator('[data-form-id="refund_info"] button.primary').isDisabled(), true);
+  await historyPage.locator('button.has-refs').click();
+  const referencePanel = historyPage.locator('.refs-panel');
+  const labels = await referencePanel.innerText();
+  assert.match(labels, /回答已标注[\s\S]*\[2\] 产品甲 · <em>部署<\/em>[\s\S]*未标注的检索结果[\s\S]*\[1\] 普通手册/);
+  assert.match(labels, /本轮没有对应资料 \[7\]/);
+  assert.equal(await referencePanel.locator('em').count(), 0);
   await historyPage.close();
 
   console.log('✓ widget renderers expose safe forms, non-blocking acknowledgements, idempotent recovery, history receipts, capabilities, fallbacks, and cleanup');

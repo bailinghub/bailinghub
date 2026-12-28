@@ -24,6 +24,7 @@ export interface SendCapability {
 
 /** 一次调度的上下文，交给具体 target 适配器执行 */
 export interface AdapterContext {
+  answerEvidence?: import('../runtime/knowledge-answer').AnswerEvidence;
   requestId: string;
   /** Worker-owned model dispatcher. Only enabled for a verified package-billed chat. */
   chatBilling?: {
