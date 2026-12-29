@@ -84,7 +84,7 @@ after(async () => {
     try {
       const label = await execute('docker', ['inspect', '--format', '{{index .Config.Labels "org.bailinghub.test"}}', containerId]);
       assert.equal(label.stdout.trim(), 'model-process-crash');
-      await execute('docker', ['rm', '--force', containerId]);
+      await execute('docker', ['rm', '--force', '--volumes', containerId]);
       removed = true;
     } catch (error) { errors.push(error); }
     process.stdout.write(`# cleanup ${JSON.stringify({ containerId, removed, trackedChildren: children.size, failures: errors.length })}\n`);
